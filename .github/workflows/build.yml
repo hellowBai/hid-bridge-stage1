@@ -1,0 +1,43 @@
+name: Build Stage1 BLE HID firmware
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Build firmware
+        run: pio run -e esp32-s3-n16r8
+
+      - name: Merge binary for web flasher
+        run: |
+          pip install esptool
+          mkdir -p artifacts
+          cp .pio/build/esp32-s3-n16r8/bootloader.bin \
+             .pio/build/esp32-s3-n16r8/partitions.bin \
+             .pio/build/esp32-s3-n16r8/firmware.bin artifacts/
+          python -m esptool --chip esp32s3 merge_bin \
+            -o artifacts/merged.bin --flash_size 16MB \
+            0x0 .pio/build/esp32-s3-n16r8/bootloader.bin \
+            0x8000 .pio/build/esp32-s3-n16r8/partitions.bin \
+            0x10000 .pio/build/esp32-s3-n16r8/firmware.bin
+
+      - name: Show sizes
+        run: ls -lh artifacts/ && sha256sum artifacts/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage1-firmware
+          path: artifacts/
