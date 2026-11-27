@@ -14,7 +14,6 @@
     "f_flash": 80000000,
     "flash_mode": "qio",
     "hwids": [["0x303A", "0x1001"]],
-    "ldscript": "esp32s3_out.ld",
     "mcu": "esp32s3",
     "variant": "esp32s3"
   },
