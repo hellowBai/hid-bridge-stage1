@@ -129,11 +129,19 @@ static void testChip() {
 }
 
 static void testFlash() {
+  // One marker per API call: on this build ESP.getFlashChipSize() is known good
+  // (minboot prints it), so a crash here is speed or mode. Printing before each
+  // call pins it down without another round of guessing.
+  emitf("    . flash.size");
   uint32_t size  = ESP.getFlashChipSize();
+  emitf("    . flash.speed");
   uint32_t speed = ESP.getFlashChipSpeed();
+  emitf("    . flash.mode");
+  uint32_t mode  = (uint32_t)ESP.getFlashChipMode();
+
   bool ok = (size >= 16u * 1024u * 1024u);
   record(ok, "T2_FLASH", "size=%u speed=%uHz mode=%u expect_size>=16777216",
-         (unsigned)size, (unsigned)speed, (unsigned)ESP.getFlashChipMode());
+         (unsigned)size, (unsigned)speed, (unsigned)mode);
 }
 
 // Writes 4KB at both ends of the `testbd` partition (0x610000 .. 0x1000000).
