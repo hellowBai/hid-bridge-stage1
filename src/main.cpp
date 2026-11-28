@@ -1,46 +1,33 @@
 /*
- * stage1_selfcheck.ino
+ * stage1_selfcheck.cpp — CompositeHID single-device BLE HID selfcheck.
  *
- * Stage 1 firmware: BLE HID only, no WiFi / no RPC.
- * Derived from the open-source project johnmerm/hid_bridge (MIT),
- * esp32/hd_bridge_variants/hid_bridge.ino — we reuse its BleKeyboard/BleMouse
- * setup and HID calls instead of writing a new stack.
+ * Board: ESP32-S3-WROOM-1-N16R8 (16MB Flash DIO + 8MB Octal PSRAM)
+ * Framework: Arduino core 2.0.17 (espressif32@6.7.0)
+ * BLE stack: NimBLE-Arduino 2.1.2 + ESP32-BLE-CompositeHID 0.4.0 + Callback
  *
- * Acceptance criterion (see vault doc 三阶段落地路线.md §1.7):
- *   advertising -> connected -> mouse draws a square -> left click ->
- *   keyboard types "HID OK 2026" -> serial logs every step.
+ * WHY CompositeHID: the previous two-device approach (T-vK BleKeyboard +
+ * BleMouse, both named "HID-Bridge") caused macOS to show only one device,
+ * the pairing spinner never completed, and the radio threw
+ * "BT_HCI: CC evt: op=0x2022, status=0x2" from two simultaneous BLE instances.
+ * One composite peripheral advertises keyboard+mouse together: single pairing.
  *
- * Board: ESP32-S3-WROOM-1-N16R8 (user's board).
- * Build settings (MUST match, see 硬件规格.md §5):
- *   esp32:esp32@2.0.17  (Bluedroid; core 3.x switches S3 to NimBLE and breaks these libs)
- *   Board: ESP32S3 Dev Module
- *   Flash Size: 16MB (128Mb); PSRAM: OPI PSRAM
- *   USB CDC On Boot: Enabled; USB Mode: Hardware CDC and JTAG
- *
- * STATUS: NOT COMPILED OR FLASHED YET. There is no local toolchain and the
- * user has not authorized uploading source to a cloud compiler. Compile and
- * flash only after that authorization. Serving as a ready-to-build artifact.
+ * Acceptance: advertising -> connect -> mouse draws a 40x40 square ->
+ * left click -> keyboard types "HID OK 2026" -> serial logs every step.
+ * Serial goes to UART0 (CH343P port ①): ARDUINO_USB_CDC_ON_BOOT=0.
  */
-
 #include <Arduino.h>
-#include <BleKeyboard.h>
-#include <BleMouse.h>
+#include <BleCompositeHID.h>
+#include <KeyboardDevice.h>
+#include <MouseDevice.h>
 
-// CRITICAL: two BLE HID devices MUST have different names. When both were
-// named "HID-Bridge", macOS merged them into one entry, showed only the mouse,
-// and the pairing spinner never completed. Distinct names let the host pair
-// keyboard and mouse separately. (For a single pairing, use CompositeHID.)
-BleKeyboard bleKeyboard("HID-Bridge-KB", "HID-Bridge-KB", 100);
-BleMouse   bleMouse("HID-Bridge-MS", "HID-Bridge-MS", 100);
+static KeyboardDevice *keyboard = nullptr;
+static MouseDevice *mouse = nullptr;
+static BleCompositeHID hid("HID-Bridge", "HID-Bridge", 100);
 
-// Each device runs its own selfcheck independently as soon as it connects,
-// so we don't have to wait for both to pair before seeing any action.
-static int kbStep = 0;
-static unsigned long kbNextAt = 0;
-static bool kbDone = false;
-static int msStep = 0;
-static unsigned long msNextAt = 0;
-static bool msDone = false;
+static int step = 0;
+static unsigned long nextAt = 0;
+static bool done = false;
+static unsigned long lastNoConn = 0;
 
 static void logLine(const char *s) {
   Serial.print("[SELFCHECK] ");
@@ -50,55 +37,81 @@ static void logLine(const char *s) {
 void setup() {
   Serial.begin(115200);
   delay(200);
-  logLine("boot — ESP32-S3 N16R8 / BLE HID only");
-  bleKeyboard.begin();
-  bleMouse.begin();
-  logLine("advertising as HID-Bridge-KB + HID-Bridge-MS");
+  logLine("boot — ESP32-S3 N16R8 / CompositeHID (NimBLE) single device");
 
-  // Give both stacks a moment to register their GATT services before radio
-  // starts; avoids the host seeing only one of the two peripherals.
-  delay(300);
+  KeyboardConfiguration kbCfg;
+  kbCfg.setAutoReport(false);
+  keyboard = new KeyboardDevice(kbCfg);
+
+  MouseConfiguration msCfg;
+  msCfg.setAutoReport(false);
+  mouse = new MouseDevice(msCfg);
+
+  hid.addDevice(keyboard);
+  hid.addDevice(mouse);
+  hid.begin();
+  logLine("advertising as HID-Bridge (composite keyboard + mouse)");
 }
 
 void loop() {
-  const bool kbConn = bleKeyboard.isConnected();
-  const bool msConn = bleMouse.isConnected();
-
-  if (!kbConn || !msConn) {
-    static unsigned long lastPrint = 0;
-    if (millis() - lastPrint > 3000) {
-      lastPrint = millis();
-      Serial.printf("[SELFCHECK] waiting for BLE pairing (kb=%d mouse=%d)\n",
-                    kbConn ? 1 : 0, msConn ? 1 : 0);
+  if (!hid.isConnected()) {
+    if (millis() - lastNoConn > 3000) {
+      lastNoConn = millis();
+      logLine("waiting for BLE pairing...");
     }
+    delay(200);
+    return;
   }
 
-  // ---- mouse selfcheck: draws a square + left click when mouse connects ----
-  if (msConn && !msDone && millis() >= msNextAt) {
-    switch (msStep) {
-      case 0: logLine("MS connected — mouse.move(0, 40)");      bleMouse.move(0, 40);  break;
-      case 1: logLine("mouse.move(40, 0)");                      bleMouse.move(40, 0);  break;
-      case 2: logLine("mouse.move(0, -40)");                     bleMouse.move(0, -40); break;
-      case 3: logLine("mouse.move(-40, 0) — square done");       bleMouse.move(-40, 0); break;
-      case 4: logLine("mouse.click(MOUSE_LEFT)");                bleMouse.click(MOUSE_LEFT); break;
-      default: logLine("MOUSE SELFCHECK DONE"); msDone = true; return;
-    }
-    msStep++;
-    msNextAt = millis() + 450;
+  if (done) {
+    delay(1000);
+    return;
   }
+  if (millis() < nextAt) return;
 
-  // ---- keyboard selfcheck: types text when keyboard connects ----
-  if (kbConn && !kbDone && millis() >= kbNextAt) {
-    if (kbStep == 0) {
-      logLine("KB connected — keyboard.print(\"HID OK 2026\\n\")");
-      bleKeyboard.print("HID OK 2026\n");
-      kbStep++;
-      kbNextAt = millis() + 450;
-    } else {
-      logLine("KEYBOARD SELFCHECK DONE");
-      kbDone = true;
-    }
+  switch (step) {
+    case 0:
+      logLine("connected — mouseMove(0, 40)");
+      mouse->mouseMove(0, 40); mouse->sendMouseReport();
+      break;
+    case 1:
+      logLine("mouseMove(40, 0)");
+      mouse->mouseMove(40, 0); mouse->sendMouseReport();
+      break;
+    case 2:
+      logLine("mouseMove(0, -40)");
+      mouse->mouseMove(0, -40); mouse->sendMouseReport();
+      break;
+    case 3:
+      logLine("mouseMove(-40, 0) — square done");
+      mouse->mouseMove(-40, 0); mouse->sendMouseReport();
+      break;
+    case 4:
+      logLine("mousePress(L)");
+      mouse->mousePress(MOUSE_LOGICAL_LEFT_BUTTON); mouse->sendMouseReport();
+      break;
+    case 5:
+      logLine("mouseRelease(L)");
+      mouse->mouseRelease(MOUSE_LOGICAL_LEFT_BUTTON); mouse->sendMouseReport();
+      break;
+    case 6:
+      logLine("keyboard type HID OK 2026");
+      for (const char *p = "HID OK 2026"; *p; ++p) {
+        keyboard->keyPress(*p);
+        keyboard->sendKeyReport();
+        keyboard->keyRelease(*p);
+        keyboard->sendKeyReport();
+      }
+      keyboard->keyPress(KEY_RETURN);
+      keyboard->sendKeyReport();
+      keyboard->keyRelease(KEY_RETURN);
+      keyboard->sendKeyReport();
+      break;
+    default:
+      logLine("ALL DONE — stage 1 PASS if cursor square + text appeared");
+      done = true;
+      return;
   }
-
-  delay(100);
+  step++;
+  nextAt = millis() + 450;
 }
