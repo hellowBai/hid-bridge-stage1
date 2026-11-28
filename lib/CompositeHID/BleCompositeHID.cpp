@@ -183,7 +183,12 @@ void BleCompositeHID::taskServer(void *pvParameter)
     //esp_base_mac_addr_set(&newMACAddress[0]); // Set new MAC address 
     NimBLEDevice::init(BleCompositeHIDInstance->deviceName);
     //Set the 2M PHY as default for tx and rx. Should be safe to add since if there's no compatibility or unrealibility the bt adapter on the host will re-negotiate this.
-	NimBLEDevice::setDefaultPhy(BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK);
+    //NimBLE-Arduino 2.x only exposes setDefaultPhy() when extended advertising is
+    //compiled in (CONFIG_BT_NIMBLE_EXT_ADV). The prebuilt NimBLE shipped with
+    //Arduino core 2.0.17 leaves it off, so guard the call instead of failing to build.
+#if CONFIG_BT_NIMBLE_EXT_ADV
+    NimBLEDevice::setDefaultPhy(BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK);
+#endif
     NimBLEServer *pServer = NimBLEDevice::createServer();
     pServer->setCallbacks(BleCompositeHIDInstance->_connectionStatus);
     pServer->advertiseOnDisconnect(true);
