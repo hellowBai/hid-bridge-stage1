@@ -20,6 +20,15 @@ jobs:
       - name: Install PlatformIO
         run: pip install platformio
 
+      # The test project lives in a subdirectory, so it needs its own copy of
+      # the shared libs + board definition (relative board_dir/lib_extra_dirs
+      # do not resolve reliably under `pio run -d`).
+      - name: Stage shared libs and board defs
+        run: |
+          cp -r lib tests/firmware/lib
+          mkdir -p tests/firmware/boards
+          cp boards/*.json tests/firmware/boards/
+
       - name: Build board test firmware
         run: pio run -e boardtest -d tests/firmware
 
