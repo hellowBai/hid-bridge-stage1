@@ -18,6 +18,7 @@
  */
 #include <Arduino.h>
 #include <stdarg.h>
+#include <NimBLEDevice.h>
 #include <BleCompositeHID.h>
 #include <KeyboardDevice.h>
 #include <MouseDevice.h>
@@ -58,7 +59,7 @@ void setup() {
   delay(200);
   logLine("===== boot =====");
   logLine("board   : ESP32-S3 N16R8 / CompositeHID (NimBLE) single device");
-  logf("chip    : cores=%d freq=%dMHz", (int)getChipCores(), (int)getCpuFreqMHz());
+  logf("chip    : model=%s rev=%d", ESP.getChipModel(), (int)ESP.getChipRevision());
   logf("flash   : size=%d B", (int)ESP.getFlashChipSize());
   logf("psram   : size=%d B", (int)ESP.getPsramSize());
   logf("heap    : free=%d B", (int)ESP.getFreeHeap());
