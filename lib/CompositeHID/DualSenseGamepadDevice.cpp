@@ -9,6 +9,10 @@
 #include <string.h>
 #include "esp_mac.h"
 #include "esp_cpu.h"
+#include "esp_timer.h"
+#if defined(__XTENSA__)
+#include <xtensa/core-macros.h>
+#endif
 #if defined(CONFIG_ARDUHAL_ESP_LOG)
 #include "esp32-hal-log.h"
 #define LOG_TAG "DualsenseGamepadDevice"
@@ -654,7 +658,15 @@ void DualsenseGamepadDevice::seq()
 }
 void DualsenseGamepadDevice::timestamp()
 {
+    // esp_cpu_get_cycle_count() only exists from ESP-IDF 5.x. Arduino core 2.0.17
+    // ships IDF 4.4, so fall back to the xtensa cycle counter there.
+#if defined(ESP_IDF_VERSION_MAJOR) && (ESP_IDF_VERSION_MAJOR >= 5)
     uint32_t cycles = esp_cpu_get_cycle_count() / 1500;
+#elif defined(__XTENSA__)
+    uint32_t cycles = (uint32_t)xthal_get_ccount() / 1500;
+#else
+    uint32_t cycles = (uint32_t)(esp_timer_get_time() / 6);
+#endif
 
     _inputReport.timestamp = cycles;
 }
