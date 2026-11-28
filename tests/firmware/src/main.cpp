@@ -40,6 +40,7 @@
 #include <NimBLEDevice.h>
 #include <NimBLEAdvertising.h>
 #include <vector>
+#include <string>
 
 #define FW_TAG            "boardtest-v1"
 #define REPORT_PERIOD_MS  3000
@@ -316,25 +317,64 @@ static void dumpAdvField(const char *tag, const std::vector<uint8_t> &p) {
 }
 
 static void diagAdv() {
-  NimBLEAddress own = NimBLEDevice::getAddress();
-  // getType(): 0=public 1=random-static 2=rnd-non-resolvable 3=rnd-resolvable
-  emitf("[ADV] own_addr=%s addr_type=%u", own.toString().c_str(), (unsigned)own.getType());
+  // begin() spawns the GATT server from inside its own task, so at this point
+  // the server may still be null. Dereferencing that null pointer is a hard
+  // panic on this board (it is what the previous build did — 10 boots in a row
+  // died right after ">>> enter diagAdv").
+  NimBLEServer *srv = nullptr;
+  for (int i = 0; i < 40 && (srv = NimBLEDevice::getServer()) == nullptr; i++) delay(50);
+  emit("[ADV] -- step: server wait done\r\n");
+  if (srv == nullptr) {
+    emit("[ADV] server=null after 2s, cannot inspect advertising\r\n");
+    return;
+  }
 
-  NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+  NimBLEAddress own = NimBLEDevice::getAddress();
+  std::string   sa  = own.toString();
+  // getType(): 0=public 1=random-static 2=rnd-non-resolvable 3=rnd-resolvable
+  emitf("[ADV] own_addr=%s addr_type=%u", sa.c_str(), (unsigned)own.getType());
+  emit("[ADV] -- step: address done\r\n");
+
+  NimBLEAdvertising *adv = srv->getAdvertising();
+  if (adv == nullptr) {
+    emit("[ADV] adv=null\r\n");
+    return;
+  }
   emitf("[ADV] advertising=%d", (int)adv->isAdvertising());
   dumpAdvField("adv", adv->getAdvertisementData().getPayload());
   dumpAdvField("scanrsp", adv->getScanData().getPayload());
+  emit("[ADV] -- step: payload done\r\n");
 
-  // Decode the two fields that make macOS show a Connect button.
-  const auto &pl = adv->getAdvertisementData().getPayload();
-  bool has_hid_svc = false, has_appearance = false;
+  // ---------------------------------------------------------------- salvage --
+  // Rebuild the advertisement from scratch with the two things macOS needs in
+  // order to classify the board as an HID peripheral and show a Connect button:
+  //   * the HID service UUID 0x1812 in the *primary* advertisement
+  //   * appearance 0x03C0 (GENERIC_HID)
+  // and, crucially, scan response explicitly enabled. addServiceUUID() silently
+  // falls back to the scan-response buffer once the 31-byte advertisement is
+  // full; if scan response is off, that field never reaches the air at all.
+  adv->stop();
+  adv->reset();
+  adv->enableScanResponse(true);
+  adv->setAppearance(0x03C0);                       // HID generic
+  adv->addServiceUUID(NimBLEUUID((uint16_t)0x1812)); // HID service
+  adv->setName("HID-Bridge-Test");
+  bool started = adv->start();
+  emitf("[ADV] rebuild started=%d", (int)started);
+
+  dumpAdvField("adv2", adv->getAdvertisementData().getPayload());
+  dumpAdvField("scanrsp2", adv->getScanData().getPayload());
+
+  // Decode what is actually on the air now.
+  const std::vector<uint8_t> pl = adv->getAdvertisementData().getPayload();
+  bool has_hid = false, has_app = false;
   for (size_t i = 0; i + 1 < pl.size(); i++) {
     if (pl[i] == 0x03 && pl[i + 1] == 0x12 && i + 2 < pl.size() && pl[i + 2] == 0x18)
-      has_hid_svc = true;                       // 16-bit UUID list contains 0x1812
-    if (pl[i] == 0x19 && i + 2 < pl.size())     // AD type 0x19 = Appearance
-      has_appearance = true;
+      has_hid = true;                            // 16-bit UUID list has 0x1812
+    if (pl[i] == 0x19 && i + 2 < pl.size())      // AD type 0x19 = Appearance
+      has_app = true;
   }
-  emitf("[ADV] has_0x1812=%d has_appearance=%d", (int)has_hid_svc, (int)has_appearance);
+  emitf("[ADV] has_0x1812=%d has_appearance=%d", (int)has_hid, (int)has_app);
 }
 
 // ------------------------------------------------------------- T8 HID --------
@@ -383,12 +423,6 @@ static void emitReport() {
   }
 
   emitf("[HID] state=%s", g_hid_state);
-  // Re-printed every period so a power-cycle shows up as an address change in
-  // the same log — that is the smoking gun for the duplicate macOS rows.
-  {
-    NimBLEAddress own = NimBLEDevice::getAddress();
-    emitf("[ADV] own_addr=%s addr_type=%u", own.toString().c_str(), (unsigned)own.getType());
-  }
   emitf("###TEST_END static=%d/%d hid=%s", g_passed, g_total, g_hid_state);
 }
 
