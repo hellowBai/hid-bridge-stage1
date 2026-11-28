@@ -182,6 +182,16 @@ void BleCompositeHID::taskServer(void *pvParameter)
     //uint8_t newMACAddress[] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF - 0x02};
     //esp_base_mac_addr_set(&newMACAddress[0]); // Set new MAC address 
     NimBLEDevice::init(BleCompositeHIDInstance->deviceName);
+
+    // [HID-Bridge patch] Use a fixed RANDOM STATIC BLE address so macOS treats
+    // this as a brand-new peripheral and drops stale cache from previous pairings.
+    // Static random address requirements: bit6 of byte[0] = 1, bytes must not be
+    // all 0x00 or all 0xFF. 0xC3... satisfies this and differs from the efuse MAC.
+    NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);
+    {
+        static const uint8_t hidBridgeAddr[6] = {0xC3, 0xA7, 0x4B, 0x2E, 0x91, 0x5D};
+        NimBLEDevice::setOwnAddr(hidBridgeAddr);
+    }
     //Set the 2M PHY as default for tx and rx. Should be safe to add since if there's no compatibility or unrealibility the bt adapter on the host will re-negotiate this.
     //NimBLE-Arduino 2.x only exposes setDefaultPhy() when extended advertising is
     //compiled in (CONFIG_BT_NIMBLE_EXT_ADV). The prebuilt NimBLE shipped with

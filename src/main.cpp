@@ -51,6 +51,11 @@ void setup() {
   hid.addDevice(mouse);
   hid.begin();
   logLine("advertising as HIDBridge-S3 (composite keyboard + mouse)");
+  // 打印实际 BLE 地址，便于确认随机静态地址生效
+  {
+    NimBLEAddress addr = NimBLEDevice::getAddress();
+    Serial.printf("[SELFCHECK] BLE MAC = %s\n", addr.toString().c_str());
+  }
 }
 
 void loop() {
