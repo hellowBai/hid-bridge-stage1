@@ -37,6 +37,9 @@
 #include <BleCompositeHID.h>
 #include <KeyboardDevice.h>
 #include <MouseDevice.h>
+#include <NimBLEDevice.h>
+#include <NimBLEAdvertising.h>
+#include <vector>
 
 #define FW_TAG            "boardtest-v1"
 #define REPORT_PERIOD_MS  3000
@@ -297,6 +300,43 @@ static void testBle() {
   record(true, "T7_BLE", "name=HID-Bridge-Test devices=2 init=ok");
 }
 
+// ------------------------------------------------------- T7b adv diag --------
+// macOS lists the board under "Nearby Devices" but offers no Connect button.
+// Two things decide that: the own address type (random => a new MAC every boot
+// => one ghost row per flash) and the actual advertisement payload (appearance
+// 0x03C0 + HID service 0x1812 must be inside). Dump both, verbatim.
+
+static void dumpAdvField(const char *tag, const std::vector<uint8_t> &p) {
+  char hex[3 * 64 + 4];
+  int  n = 0;
+  for (size_t i = 0; i < p.size() && n < (int)sizeof(hex) - 4; i++)
+    n += snprintf(hex + n, sizeof(hex) - n, "%02X ", p[i]);
+  if (n) hex[n - 1] = '\0'; else hex[0] = '\0';
+  emitf("[ADV] %s len=%u %s", tag, (unsigned)p.size(), hex);
+}
+
+static void diagAdv() {
+  NimBLEAddress own = NimBLEDevice::getAddress();
+  // getType(): 0=public 1=random-static 2=rnd-non-resolvable 3=rnd-resolvable
+  emitf("[ADV] own_addr=%s addr_type=%u", own.toString().c_str(), (unsigned)own.getType());
+
+  NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+  emitf("[ADV] advertising=%d", (int)adv->isAdvertising());
+  dumpAdvField("adv", adv->getAdvertisementData().getPayload());
+  dumpAdvField("scanrsp", adv->getScanData().getPayload());
+
+  // Decode the two fields that make macOS show a Connect button.
+  const auto &pl = adv->getAdvertisementData().getPayload();
+  bool has_hid_svc = false, has_appearance = false;
+  for (size_t i = 0; i + 1 < pl.size(); i++) {
+    if (pl[i] == 0x03 && pl[i + 1] == 0x12 && i + 2 < pl.size() && pl[i + 2] == 0x18)
+      has_hid_svc = true;                       // 16-bit UUID list contains 0x1812
+    if (pl[i] == 0x19 && i + 2 < pl.size())     // AD type 0x19 = Appearance
+      has_appearance = true;
+  }
+  emitf("[ADV] has_0x1812=%d has_appearance=%d", (int)has_hid_svc, (int)has_appearance);
+}
+
 // ------------------------------------------------------------- T8 HID --------
 
 static const char *g_hid_state = "WAITING";
@@ -343,6 +383,12 @@ static void emitReport() {
   }
 
   emitf("[HID] state=%s", g_hid_state);
+  // Re-printed every period so a power-cycle shows up as an address change in
+  // the same log — that is the smoking gun for the duplicate macOS rows.
+  {
+    NimBLEAddress own = NimBLEDevice::getAddress();
+    emitf("[ADV] own_addr=%s addr_type=%u", own.toString().c_str(), (unsigned)own.getType());
+  }
   emitf("###TEST_END static=%d/%d hid=%s", g_passed, g_total, g_hid_state);
 }
 
@@ -369,6 +415,7 @@ void setup() {
   STEP(testHeap);
   STEP(testPartitions);
   STEP(testBle);
+  STEP(diagAdv);
 
 #undef STEP
 
