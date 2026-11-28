@@ -1,6 +1,170 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [2.3.9] 2026-03-08
+
+## Fixed
+- Crash when scanning with esp32c6/c5/c2/h2.
+- Scan duplicate filter not resetting on scan restart.
+
+## Added
+- `NimBLEConnInfo::toString` method to get a string representation of the connection information for logging/debugging purposes.
+
+
+## [2.3.8] 2026-03-02
+
+## Fixed
+- Crash on init with esp32 devices with Arduino core 3.3.7 and later.
+- Crash on deinit with esp32c6/c5/c2/h2.
+- Memory leak on init/deinit with esp32c6/c5/c2/h2 when NimBLE is enabled in the Arduino core.
+- Multiple definition compilation errors with esp32c2 when using an Arduino core with NimBLE enabled.
+
+## [2.3.7] 2025-12-08
+
+## Fixed
+- Server created client instance will now receive notifications/indications from the peer.
+- Improper HCI delay when ACL buffers are full (esp32)
+- `NimBLEClient` disconnect event not triggered if the peer address doesn't match a connection.
+- Attribute value sizes now correctly calculated for types larger than 8 bits.
+- `NimBLERemoteCharacteristic::retrieveDescriptors` will now use the handle range of the characteristic.
+
+## Added
+- `NimBLECharacteristicCallbacks::onStatus` overload that takes a `NimBLEConnInfo&` parameter to indicate which client the status is for.
+
+## Changed
+- `NimBLEDevice::setCustomGapHandler` added a void pointer parameter to allow passing user data to the custom handler.
+
+## [2.3.6] 2025-09-05
+
+## Fixed
+- NimBLEAdvertisedDevice::isConnectable returning incorrect result.
+- Extended advertisements not reporting full data.
+
+## Added
+- Support up to 1650 bytes of advertisement with extended advertising.
+
+## [2.3.5] 2025-09-02
+
+## Fixed
+- esp32c3/s3 max connections not being properly applied.
+
+## [2.3.4] 2025-08-10
+
+## Fixed
+- `NimBLEClientCallbacks::OnConnectFail` not called when connection not established.
+- Removed invalid reference to refactored original examples in README.md.
+- Cleanup redefinition warnings for arduino core 3.3+.
+
+## [2.3.3] 2025-07-27
+
+## Fixed
+- Multiple definition errors for some functions with esp32c6/h2/c2 with Arduino core 3.3+.
+
+## [2.3.2] 2025-06-27
+
+## Fixed
+- Max connections not being applied correctly above 4.
+- Build errors with arduino cores using IDF v4.x
+- `onConnect` callback not being called when the status is `BLE_ERR_UNSUPP_REM_FEATURE`, workaround for upstream issue.
+
+## Changed
+- FreeRTOS port uses the old porting layer for all but the latest esp32 mcus.
+- By default BLE secure connections is disabled now to reduce issues when it's enabled but not used by the application.
+- BLE mesh files are now only compiled if mesh is enabled in the project configuration.
+
+## [2.3.1] 2025-06-11
+
+## Fixed
+- EddystoneTLM example not setting the data.
+- Build errors when disabling BLE roles.
+- esp32c2 build issues due to multiple definitions of various functions.
+- `NimBLEClient::readValue` call not returning when the instance was created with a`NimBLEServer` and reading a secured characteristic.
+- `NimBLEScan` destructor potentially causing a crash.
+
+## Added
+- iBeacon example.
+- `NimBLEBeacon::BeaconData` `std::vector<uint8_t>` operator to allow it to be used as a parameter to `NimBLEAdvertisementData::setManufacturerData`.
+
+## [2.3.0] 2025-05-19
+
+## Fixed
+- Incorrect `NimBLECharacteristic::onSubscribe` value when indications are set.
+- `NimBLECharacteristic::onRead` callback not called in some cases.
+- Clear attribute value when zero length value is written.
+- Notify/Indicate incorrectly returning success with custom value.
+- Corrected NimBLEClient array initialization.
+- Prevent potential exception when scan is restarted.
+- Attribute getValue failing with some data types
+- Incorrectly passing a pointer to a function taking const reference.
+
+## Added
+- Support for esp32c2, esp32c5, esp32c6, esp32h2
+- L2CAP infrastructure.
+- Scan duplicate cache reset time.
+
+## Changed
+- Cleaned up examples.
+- Update nimble core to esp-nimble @70439dd.
+- Disable flow control for all targets except original esp32.
+- Allow PHY updates without enabling extended advertising.
+- Reduced iram usage
+
+## [2.2.3] 2025-02-28
+
+## Fixed
+- Added back `NimBLEClient::connect` overload with `NimBLEAdvertisedDevice` parameter to resolve connection error due to NULL address.
+- Crash caused by returning invalid vector entry when retrieving remote descriptors.
+
+## [2.2.2] 2025-02-24
+
+## Fixed
+- Crash when calling `NimBLEClient::DiscoverAttributes`.
+
+## Added
+- `NimBLEDeviceCallbacks` class with a callback for handling bond storage.
+
+## [2.2.1] 2025-01-26
+
+## Fixed
+- remote descriptor discovery error when no descriptors exist.
+- scan filter settings not enabled for esp32s3/c3.
+- remote descriptor discovery returning more than the desired descriptor.
+
+## [2.2.0] 2025-01-12
+
+## Fixed
+- Crash when retrieving descriptors if more than one exists.
+- Incorrect TX power value being advertised.
+- New user guide code for 2.x
+- Potential race condition if `NimBLEScan::clearResults` is called from multiple tasks.
+
+## Changed
+- If privacy is not enabled identity keys will not be shared.
+- `NimBLEDevice::setPower` and `NimBLEDevice::getPower` now take an additional parameter `NimBLETxPowerType` to set/get the power level for different operations.
+- ESP32 devices now use esp_timer instead of freeRTOS timers for BLE operations by default.
+
+## Added
+- Config option to use mbedtls instead of tinycrypt for crypto operations, this will save approximately 8k of flash if already using mbedtls for other applications (https, mqtts, etc..).
+- Config option `CONFIG_NIMBLE_CPP_ADDR_FMT_EXCLUDE_DELIMITER`, if defined will remove the ":" delimiter from the BLE address string.
+- Config option `CONFIG_NIMBLE_CPP_ADDR_FMT_UPPERCASE` if defined will make the BLE address strings uppercase.
+
+## [2.1.3] 2025-01-05
+
+## Fixed
+- Unused variable warning when log level is below info.
+- Race condition in `NimBLEScan` that can cause a crash due to heap corruption if `NimBLEScan::stop` is called from the `onResult` callback.
+- Advertisement data not set if scan response is enabled after the data is set.
+- `NimBLECharacteristic`/`NimBLEDescriptor` not able to update their values in the `onRead` callback.
+- Too short of a timeout being requested in NimBLE_Server example leading to frequent disconnects.
+
+## Changed
+- `NimBLEHIDDevice` now allows for the same report ID in multiple input/output/feature reports.
+
+## Added
+- Error logs in the case that NIMBLE_CPP_DEBUG_ASSERT is not defined.
+- Error logs when setting advertisement data fails.
+- Missing documentation in the migration guide about enabling automatic advertising on disconnect, which was disabled by default in 2.x.
+
 ## [2.1.2] 2024-12-21
 
 ## Fixed

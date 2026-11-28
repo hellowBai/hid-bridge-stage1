@@ -43,7 +43,7 @@ static uint8_t secondaryPhy = BLE_HCI_LE_PHY_1M;
 /** Handler class for server events */
 class ServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
-        Serial.printf("Client connected:: %s\n", connInfo.getAddress().toString().c_str());
+        Serial.printf("Client connected:\n%s", connInfo.toString().c_str());
     }
 
     void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) override {
@@ -75,15 +75,13 @@ class AdvertisingCallbacks : public NimBLEExtAdvertisingCallbacks {
 #ifdef ESP_PLATFORM
         esp_deep_sleep_start();
 #else
-        systemRestart(); // nRF platforms restart then sleep via delay in setup.
+        delay(sleepSeconds * 1000); // system ON sleep mode for nRF platforms to simulate the esp deep sleep with timer wakeup
+        systemRestart();            // nRF platforms restart then sleep via delay in setup.
 #endif
     }
 } advertisingCallbacks;
 
 void setup() {
-#ifndef ESP_PLATFORM
-    delay(sleepSeconds * 1000); // system ON sleep mode for nRF platforms to simulate the esp deep sleep with timer wakeup
-#endif
     Serial.begin(115200);
 
     /** Initialize NimBLE and set the device name */
@@ -124,7 +122,6 @@ void setup() {
                                       "This example message is 226 bytes long "
                                       "and is using CODED_PHY for long range."));
 
-    extAdv.setCompleteServices16({NimBLEUUID(SERVICE_UUID)});
     extAdv.setName("Extended advertiser");
 
     /** When extended advertising is enabled `NimBLEDevice::getAdvertising` returns a pointer to `NimBLEExtAdvertising */
