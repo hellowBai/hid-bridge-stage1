@@ -1,4 +1,4 @@
-﻿# Board test partition table — 16MB flash
+# Board test partition table — 16MB flash
 # name,   type, subType, offset,   size,     flags
 nvs,      data, nvs,     0x9000,   0x5000,
 otadata,  data, ota,     0xe000,   0x2000,
