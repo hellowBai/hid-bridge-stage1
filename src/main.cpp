@@ -96,16 +96,21 @@ void loop() {
       break;
     case 6:
       logLine("keyboard type HID OK 2026");
-      for (const char *p = "HID OK 2026"; *p; ++p) {
-        keyboard->keyPress(*p);
-        keyboard->sendKeyReport();
-        keyboard->keyRelease(*p);
-        keyboard->sendKeyReport();
+      // CompositeHID keyPress() takes HID scancodes, not ASCII.
+      {
+        static const uint8_t text[] = {
+          KEY_H, KEY_I, KEY_D, KEY_SPACE,
+          KEY_O, KEY_K, KEY_SPACE,
+          KEY_2, KEY_0, KEY_2, KEY_6,
+          KEY_ENTER
+        };
+        for (uint8_t kc : text) {
+          keyboard->keyPress(kc);
+          keyboard->sendKeyReport();
+          keyboard->keyRelease(kc);
+          keyboard->sendKeyReport();
+        }
       }
-      keyboard->keyPress(KEY_RETURN);
-      keyboard->sendKeyReport();
-      keyboard->keyRelease(KEY_RETURN);
-      keyboard->sendKeyReport();
       break;
     default:
       logLine("ALL DONE — stage 1 PASS if cursor square + text appeared");
