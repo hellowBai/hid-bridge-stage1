@@ -26,15 +26,21 @@
 #include <BleKeyboard.h>
 #include <BleMouse.h>
 
-// Two independent BLE HID devices, same as hid_bridge.
-// Windows will pair them as keyboard + mouse. For a single pairing, switch to
-// ESP32-BLE-CompositeHID + NimBLE-Arduino 2.x (requires core 3.x) instead.
-BleKeyboard bleKeyboard("HID-Bridge", "HID-Bridge", 100);
-BleMouse   bleMouse("HID-Bridge", "HID-Bridge", 100);
+// CRITICAL: two BLE HID devices MUST have different names. When both were
+// named "HID-Bridge", macOS merged them into one entry, showed only the mouse,
+// and the pairing spinner never completed. Distinct names let the host pair
+// keyboard and mouse separately. (For a single pairing, use CompositeHID.)
+BleKeyboard bleKeyboard("HID-Bridge-KB", "HID-Bridge-KB", 100);
+BleMouse   bleMouse("HID-Bridge-MS", "HID-Bridge-MS", 100);
 
-static int step = 0;
-static unsigned long nextAt = 0;
-static bool done = false;
+// Each device runs its own selfcheck independently as soon as it connects,
+// so we don't have to wait for both to pair before seeing any action.
+static int kbStep = 0;
+static unsigned long kbNextAt = 0;
+static bool kbDone = false;
+static int msStep = 0;
+static unsigned long msNextAt = 0;
+static bool msDone = false;
 
 static void logLine(const char *s) {
   Serial.print("[SELFCHECK] ");
@@ -47,60 +53,52 @@ void setup() {
   logLine("boot — ESP32-S3 N16R8 / BLE HID only");
   bleKeyboard.begin();
   bleMouse.begin();
-  logLine("advertising as HID-Bridge (keyboard + mouse)");
+  logLine("advertising as HID-Bridge-KB + HID-Bridge-MS");
+
+  // Give both stacks a moment to register their GATT services before radio
+  // starts; avoids the host seeing only one of the two peripherals.
+  delay(300);
 }
 
 void loop() {
-  const bool connected = bleKeyboard.isConnected() && bleMouse.isConnected();
+  const bool kbConn = bleKeyboard.isConnected();
+  const bool msConn = bleMouse.isConnected();
 
-  if (!connected) {
+  if (!kbConn || !msConn) {
     static unsigned long lastPrint = 0;
     if (millis() - lastPrint > 3000) {
       lastPrint = millis();
       Serial.printf("[SELFCHECK] waiting for BLE pairing (kb=%d mouse=%d)\n",
-                    bleKeyboard.isConnected() ? 1 : 0,
-                    bleMouse.isConnected() ? 1 : 0);
+                    kbConn ? 1 : 0, msConn ? 1 : 0);
     }
-    delay(200);
-    return;
   }
 
-  if (done) {
-    delay(1000);
-    return;
+  // ---- mouse selfcheck: draws a square + left click when mouse connects ----
+  if (msConn && !msDone && millis() >= msNextAt) {
+    switch (msStep) {
+      case 0: logLine("MS connected — mouse.move(0, 40)");      bleMouse.move(0, 40);  break;
+      case 1: logLine("mouse.move(40, 0)");                      bleMouse.move(40, 0);  break;
+      case 2: logLine("mouse.move(0, -40)");                     bleMouse.move(0, -40); break;
+      case 3: logLine("mouse.move(-40, 0) — square done");       bleMouse.move(-40, 0); break;
+      case 4: logLine("mouse.click(MOUSE_LEFT)");                bleMouse.click(MOUSE_LEFT); break;
+      default: logLine("MOUSE SELFCHECK DONE"); msDone = true; return;
+    }
+    msStep++;
+    msNextAt = millis() + 450;
   }
-  if (millis() < nextAt) return;
 
-  switch (step) {
-    case 0:
-      logLine("connected — mouse.move(0, 40)");
-      bleMouse.move(0, 40);
-      break;
-    case 1:
-      logLine("mouse.move(40, 0)");
-      bleMouse.move(40, 0);
-      break;
-    case 2:
-      logLine("mouse.move(0, -40)");
-      bleMouse.move(0, -40);
-      break;
-    case 3:
-      logLine("mouse.move(-40, 0) — square done");
-      bleMouse.move(-40, 0);
-      break;
-    case 4:
-      logLine("mouse.click(MOUSE_LEFT)");
-      bleMouse.click(MOUSE_LEFT);
-      break;
-    case 5:
-      logLine("keyboard.print(\"HID OK 2026\\n\")");
+  // ---- keyboard selfcheck: types text when keyboard connects ----
+  if (kbConn && !kbDone && millis() >= kbNextAt) {
+    if (kbStep == 0) {
+      logLine("KB connected — keyboard.print(\"HID OK 2026\\n\")");
       bleKeyboard.print("HID OK 2026\n");
-      break;
-    default:
-      logLine("ALL DONE — stage 1 PASS if cursor moved and text appeared");
-      done = true;
-      return;
+      kbStep++;
+      kbNextAt = millis() + 450;
+    } else {
+      logLine("KEYBOARD SELFCHECK DONE");
+      kbDone = true;
+    }
   }
-  step++;
-  nextAt = millis() + 450;
+
+  delay(100);
 }
