@@ -1,0 +1,44 @@
+name: Build board test firmware
+
+on:
+  push:
+    paths:
+      - 'tests/firmware/**'
+      - '.github/workflows/test-build.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Build board test firmware
+        run: pio run -e boardtest -d tests/firmware
+
+      - name: Merge binary for web flasher
+        run: |
+          pip install esptool
+          B=tests/firmware/.pio/build/boardtest
+          mkdir -p artifacts
+          cp "$B/bootloader.bin" "$B/partitions.bin" "$B/firmware.bin" artifacts/
+          python -m esptool --chip esp32s3 merge_bin \
+            -o artifacts/merged.bin --flash_size 16MB \
+            0x0 "$B/bootloader.bin" \
+            0x8000 "$B/partitions.bin" \
+            0x10000 "$B/firmware.bin"
+
+      - name: Show sizes
+        run: ls -lh artifacts/ && sha256sum artifacts/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boardtest-firmware
+          path: artifacts/
