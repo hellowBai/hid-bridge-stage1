@@ -22,7 +22,7 @@
 
 static KeyboardDevice *keyboard = nullptr;
 static MouseDevice *mouse = nullptr;
-static BleCompositeHID hid("HID-Bridge", "HID-Bridge", 100);
+static BleCompositeHID hid("HIDBridge-S3", "HIDBridge-S3", 100);
 
 static int step = 0;
 static unsigned long nextAt = 0;
@@ -50,7 +50,7 @@ void setup() {
   hid.addDevice(keyboard);
   hid.addDevice(mouse);
   hid.begin();
-  logLine("advertising as HID-Bridge (composite keyboard + mouse)");
+  logLine("advertising as HIDBridge-S3 (composite keyboard + mouse)");
 }
 
 void loop() {
