@@ -46,7 +46,11 @@
 // ---------------------------------------------------------------- output -----
 
 static void emit(const char *s) {
-  Serial.print(s);   // UART0 -> CH343P port ① (ARDUINO_USB_CDC_ON_BOOT=0)
+  // `Serial` is whatever ARDUINO_USB_CDC_ON_BOOT selects: USB CDC on port ②
+  // when 1, UART0 on port ① when 0. Flush every line so a crash further down
+  // still leaves everything up to that point on the wire.
+  Serial.print(s);
+  Serial.flush();
 }
 
 static char g_line[400];
@@ -329,24 +333,34 @@ static void emitReport() {
 
 void setup() {
   Serial.begin(115200);
-  delay(300);
+  // 1200 ms: USB CDC needs the host to finish enumeration or the first lines
+  // are dropped (minboot/probe both use this value and their banners survive).
+  delay(1200);
 
   emitf("\r\n===== %s boot =====", FW_TAG);
   emitf("[ENV] build=%s %s", __DATE__, __TIME__);
-  emitf("[ENV] log port: UART0 115200 -> CH343P (port 1)");
+  emitf("[ENV] log port: native USB CDC 115200 (port 2)");
 
-  testChip();
-  testFlash();
-  testPsram();
-  testHeap();
-  testPartitions();
-  testBle();
+  // Each step is announced *before* it runs, so a hard crash (cache error,
+  // panic, watchdog) still names the guilty test instead of leaving a silent
+  // reset loop.
+#define STEP(fn) do { emitf(">>> enter " #fn); fn(); emitf("<<< leave " #fn); } while (0)
+
+  STEP(testChip);
+  STEP(testFlash);
+  STEP(testPsram);
+  STEP(testHeap);
+  STEP(testPartitions);
+  STEP(testBle);
+
+#undef STEP
 
   emitf("[SUM] core tests: %d/%d passed", g_passed, g_total);
   emitReport();
 
   // Destructive-ish test last: if the flash write wedges the chip, everything
   // above is already on the wire.
+  emit(">>> enter testFlashUpper\r\n");
   testFlashUpper();
   emitReport();
 }
