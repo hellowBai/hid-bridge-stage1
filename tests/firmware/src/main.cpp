@@ -33,6 +33,7 @@
 #include <stdarg.h>
 #include <esp_system.h>
 #include <esp_partition.h>
+#include <esp_mac.h>
 #include <esp_heap_caps.h>
 #include <BleCompositeHID.h>
 #include <KeyboardDevice.h>
@@ -345,36 +346,31 @@ static void diagAdv() {
   dumpAdvField("scanrsp", adv->getScanData().getPayload());
   emit("[ADV] -- step: payload done\r\n");
 
-  // ---------------------------------------------------------------- salvage --
-  // Rebuild the advertisement from scratch with the two things macOS needs in
-  // order to classify the board as an HID peripheral and show a Connect button:
-  //   * the HID service UUID 0x1812 in the *primary* advertisement
-  //   * appearance 0x03C0 (GENERIC_HID)
-  // and, crucially, scan response explicitly enabled. addServiceUUID() silently
-  // falls back to the scan-response buffer once the 31-byte advertisement is
-  // full; if scan response is off, that field never reaches the air at all.
-  adv->stop();
-  adv->reset();
-  adv->enableScanResponse(true);
-  adv->setAppearance(0x03C0);                       // HID generic
-  adv->addServiceUUID(NimBLEUUID((uint16_t)0x1812)); // HID service
-  adv->setName("HID-Bridge-Test");
-  bool started = adv->start();
-  emitf("[ADV] rebuild started=%d", (int)started);
+  // -------------------------------------------------------------- identity --
+  // NimBLE on ESP32 has no public BLE address: on every boot it generates a
+  // brand-new random static address. macOS keys devices by address, so each
+  // power cycle looked like a different device — that is exactly why the
+  // Bluetooth pane ended up with three separate "HID-Bridge-Test" rows that can
+  // never be connected (stale "remembered but not in range" entries).
+  //
+  // Deriving the address from the efuse MAC instead pins the board to one
+  // stable identity across power cycles and reflashes.
+  uint8_t mac[6] = {0};
+  esp_read_mac(mac, ESP_MAC_BT);
+  mac[0] |= 0xC0;  // random static address: the two top bits must both be 1
 
-  dumpAdvField("adv2", adv->getAdvertisementData().getPayload());
-  dumpAdvField("scanrsp2", adv->getScanData().getPayload());
+  adv->stop();  // the address can only change while advertising is off
+  bool addr_ok  = NimBLEDevice::setOwnAddr(NimBLEAddress(mac, 0));
+  bool type_ok  = NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);
+  bool start_ok = adv->start();
+  emitf("[ID] efuse=%02X:%02X:%02X:%02X:%02X:%02X addr_ok=%d type_ok=%d adv_restart=%d",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
+        (int)addr_ok, (int)type_ok, (int)start_ok);
 
-  // Decode what is actually on the air now.
-  const std::vector<uint8_t> pl = adv->getAdvertisementData().getPayload();
-  bool has_hid = false, has_app = false;
-  for (size_t i = 0; i + 1 < pl.size(); i++) {
-    if (pl[i] == 0x03 && pl[i + 1] == 0x12 && i + 2 < pl.size() && pl[i + 2] == 0x18)
-      has_hid = true;                            // 16-bit UUID list has 0x1812
-    if (pl[i] == 0x19 && i + 2 < pl.size())      // AD type 0x19 = Appearance
-      has_app = true;
-  }
-  emitf("[ADV] has_0x1812=%d has_appearance=%d", (int)has_hid, (int)has_app);
+  NimBLEAddress after = NimBLEDevice::getAddress();
+  std::string   s2    = after.toString();
+  emitf("[ID] own_addr_now=%s addr_type=%u", s2.c_str(), (unsigned)after.getType());
+  dumpAdvField("adv_final", adv->getAdvertisementData().getPayload());
 }
 
 // ------------------------------------------------------------- T8 HID --------
