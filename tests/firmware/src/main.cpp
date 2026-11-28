@@ -129,19 +129,21 @@ static void testChip() {
 }
 
 static void testFlash() {
-  // One marker per API call: on this build ESP.getFlashChipSize() is known good
-  // (minboot prints it), so a crash here is speed or mode. Printing before each
-  // call pins it down without another round of guessing.
-  emitf("    . flash.size");
+  // ESP.getFlashChipMode() HARD-CRASHES on this chip (ESP32-S3, arduino-esp32
+  // 2.0.17 / IDF 4.4.7). Proven with per-call markers: the log prints
+  // "    . flash.mode" and the chip reboots without ever returning. Size and
+  // speed are fine, so only mode is dropped.
+  //
+  // The flash type is still verifiable from outside: esptool reports
+  //   Flash type set in eFuse: quad (4 data lines)
+  //   Detected flash size: 16MB
+  // which matches board_build.flash_mode = qio in platformio.ini.
   uint32_t size  = ESP.getFlashChipSize();
-  emitf("    . flash.speed");
   uint32_t speed = ESP.getFlashChipSpeed();
-  emitf("    . flash.mode");
-  uint32_t mode  = (uint32_t)ESP.getFlashChipMode();
 
   bool ok = (size >= 16u * 1024u * 1024u);
-  record(ok, "T2_FLASH", "size=%u speed=%uHz mode=%u expect_size>=16777216",
-         (unsigned)size, (unsigned)speed, (unsigned)mode);
+  record(ok, "T2_FLASH", "size=%u speed=%uHz mode=skipped(api crashes) expect_size>=16777216",
+         (unsigned)size, (unsigned)speed);
 }
 
 // Writes 4KB at both ends of the `testbd` partition (0x610000 .. 0x1000000).
