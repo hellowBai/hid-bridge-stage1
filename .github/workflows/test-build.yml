@@ -35,12 +35,13 @@ jobs:
           pio run -e minboot -d tests/firmware
           pio run -e nopsram -d tests/firmware
           pio run -e psramqspi -d tests/firmware
+          pio run -e probe -d tests/firmware
 
       - name: Merge binaries for web flasher
         run: |
           pip install esptool
           mkdir -p artifacts
-          for E in boardtest minboot nopsram psramqspi; do
+          for E in boardtest minboot nopsram psramqspi probe; do
             B=tests/firmware/.pio/build/$E
             OUT="$E-merged.bin"
             [ "$E" = "boardtest" ] && OUT=merged.bin
