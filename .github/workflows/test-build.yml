@@ -30,19 +30,27 @@ jobs:
           cp boards/*.json tests/firmware/boards/
 
       - name: Build board test firmware
-        run: pio run -e boardtest -d tests/firmware
+        run: |
+          pio run -e boardtest -d tests/firmware
+          pio run -e minboot -d tests/firmware
 
-      - name: Merge binary for web flasher
+      - name: Merge binaries for web flasher
         run: |
           pip install esptool
-          B=tests/firmware/.pio/build/boardtest
           mkdir -p artifacts
-          cp "$B/bootloader.bin" "$B/partitions.bin" "$B/firmware.bin" artifacts/
-          python -m esptool --chip esp32s3 merge_bin \
-            -o artifacts/merged.bin --flash_size 16MB \
-            0x0 "$B/bootloader.bin" \
-            0x8000 "$B/partitions.bin" \
-            0x10000 "$B/firmware.bin"
+          for E in boardtest minboot; do
+            B=tests/firmware/.pio/build/$E
+            OUT=merged.bin
+            [ "$E" = "minboot" ] && OUT=minboot-merged.bin
+            cp "$B/bootloader.bin" "artifacts/$E-bootloader.bin"
+            cp "$B/partitions.bin" "artifacts/$E-partitions.bin"
+            cp "$B/firmware.bin"   "artifacts/$E-firmware.bin"
+            python -m esptool --chip esp32s3 merge_bin \
+              -o "artifacts/$OUT" --flash_size 16MB \
+              0x0 "$B/bootloader.bin" \
+              0x8000 "$B/partitions.bin" \
+              0x10000 "$B/firmware.bin"
+          done
 
       - name: Show sizes
         run: ls -lh artifacts/ && sha256sum artifacts/*
