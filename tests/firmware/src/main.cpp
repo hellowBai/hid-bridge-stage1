@@ -193,7 +193,14 @@ static void testPsram() {
   }
 
   size_t total = ESP.getPsramSize();
-  bool ok = (total >= 8u * 1024u * 1024u);
+
+  // An 8 MB part never reports a full 8 MiB: ESP-IDF reserves a couple of KB
+  // (PIDs / PSP bookkeeping / the startup scratch area) before handing memory
+  // to the allocator, so `total` lands ~2.3 KB short of 8388608. Requiring the
+  // exact number made a healthy 8 MB board report FAIL. Allow a 64 KB slack,
+  // which still rejects a 4 MB part (4,194,304) or a 2 MB part outright.
+  const size_t MIN_8MB = (8u * 1024u * 1024u) - (64u * 1024u);
+  bool ok = (total >= MIN_8MB);
 
   size_t want = 2u * 1024u * 1024u;
   uint32_t *buf = (uint32_t *)ps_malloc(want);
@@ -233,9 +240,9 @@ static void testPsram() {
 
   free(buf);
 
-  record(ok, "T4_PSRAM", "total=%u free=%u tested=%u bad_words=%u crc=%08X walk=%s",
-         (unsigned)total, (unsigned)ESP.getFreePsram(), (unsigned)want,
-         (unsigned)bad, (unsigned)crc, walk_ok ? "ok" : "BAD");
+  record(ok, "T4_PSRAM", "total=%u min=%u free=%u tested=%u bad_words=%u crc=%08X walk=%s",
+         (unsigned)total, (unsigned)MIN_8MB, (unsigned)ESP.getFreePsram(),
+         (unsigned)want, (unsigned)bad, (unsigned)crc, walk_ok ? "ok" : "BAD");
 }
 
 static void testHeap() {
