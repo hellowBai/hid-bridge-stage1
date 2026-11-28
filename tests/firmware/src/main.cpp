@@ -46,8 +46,7 @@
 // ---------------------------------------------------------------- output -----
 
 static void emit(const char *s) {
-  if ((bool)Serial) Serial.print(s);   // native USB CDC (port ②) when flag set
-  Serial0.print(s);                    // UART0 (port ①, CH343P) always
+  Serial.print(s);   // UART0 -> CH343P port ① (ARDUINO_USB_CDC_ON_BOOT=0)
 }
 
 static char g_line[400];
@@ -85,6 +84,8 @@ static void record(bool ok, const char *tag, const char *fmt, ...) {
   va_start(ap, fmt);
   vsnprintf(r.detail, sizeof(r.detail), fmt, ap);
   va_end(ap);
+
+  emitf("[%s] %s %s", r.tag, ok ? "PASS" : "FAIL", r.detail);
 }
 
 // ------------------------------------------------------------- utilities -----
@@ -328,22 +329,25 @@ static void emitReport() {
 
 void setup() {
   Serial.begin(115200);
-  Serial0.begin(115200);
   delay(300);
 
   emitf("\r\n===== %s boot =====", FW_TAG);
   emitf("[ENV] build=%s %s", __DATE__, __TIME__);
-  emitf("[ENV] ports: native USB CDC (2) + UART0 115200 (1)");
+  emitf("[ENV] log port: UART0 115200 -> CH343P (port 1)");
 
   testChip();
   testFlash();
-  testFlashUpper();
   testPsram();
   testHeap();
   testPartitions();
   testBle();
 
-  emitf("[SUM] static tests: %d/%d passed", g_passed, g_total);
+  emitf("[SUM] core tests: %d/%d passed", g_passed, g_total);
+  emitReport();
+
+  // Destructive-ish test last: if the flash write wedges the chip, everything
+  // above is already on the wire.
+  testFlashUpper();
   emitReport();
 }
 
