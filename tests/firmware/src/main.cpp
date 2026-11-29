@@ -335,8 +335,99 @@ static void testGatt() {
                   c ? (unsigned)c->getHandle() : 0u);
   }
 
-  bool ok = hid->getHandle() != 0;
+  // Report characteristics must carry a Report Reference descriptor (0x2908)
+  // and a CCCD (0x2902). Without 0x2908 the host cannot map a report to an ID
+  // in the report map; without 0x2902 it cannot subscribe, so notifications
+  // never leave the board even though everything else looks fine.
+  NimBLECharacteristic *rep = hid->getCharacteristic(NimBLEUUID((uint16_t)0x2A4D));
+  NimBLEDescriptor *ref = rep ? rep->getDescriptorByUUID(NimBLEUUID((uint16_t)0x2908)) : nullptr;
+  NimBLEDescriptor *ccd = rep ? rep->getDescriptorByUUID(NimBLEUUID((uint16_t)0x2902)) : nullptr;
+  if (n < (int)sizeof(detail) - 24) {
+    n += snprintf(detail + n, sizeof(detail) - n, " ref2908=%u cccd2902=%u",
+                  ref ? (unsigned)ref->getHandle() : 0u,
+                  ccd ? (unsigned)ccd->getHandle() : 0u);
+  }
+
+  bool ok = hid->getHandle() != 0 && ref != nullptr && ref->getHandle() != 0;
   record(ok, "T8_GATT", detail);
+}
+
+// ------------------------------------------------------- T9 on-air adv ------
+// The advertisement is all a host has before it connects. macOS decides "this
+// is an HID peripheral, offer Connect" from flags + appearance + UUID 0x1812.
+// addServiceUUID() silently spills into the scan-response buffer once the 31
+// byte advertisement is full, so a payload that *looks* configured can still go
+// on air without the HID UUID. Assert the bytes, do not print them.
+
+static bool advContains(const std::vector<uint8_t> &p, uint8_t adType,
+                        const uint8_t *val, size_t len) {
+  for (size_t i = 0; i + 1 < p.size();) {
+    uint8_t flen = p[i];
+    if (flen == 0 || i + 1 + flen > p.size()) break;
+    if (p[i + 1] == adType && (size_t)(flen - 1) >= len &&
+        memcmp(&p[i + 2], val, len) == 0)
+      return true;
+    i += (size_t)flen + 1;
+  }
+  return false;
+}
+
+static void testAdvPayload() {
+  NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+  if (!adv) { record(false, "T9_ADV", "adv=null"); return; }
+
+  // The library fills the payload from its own task; give it a moment instead
+  // of racing it (diagAdv printed a 3-byte payload once for exactly this
+  // reason).
+  std::vector<uint8_t> pl;
+  for (int i = 0; i < 30; i++) {
+    pl = adv->getAdvertisementData().getPayload();
+    if (pl.size() > 10) break;
+    delay(100);
+  }
+
+  const uint8_t flags         = 0x06;                 // General Disc | BR/EDR not supported
+  const uint8_t appearance[2] = {0xC0, 0x03};         // 0x03C0 GENERIC_HID
+  const uint8_t hidSvc[2]     = {0x12, 0x18};         // 0x1812 HID
+  const char   *name          = "HID-Bridge-Test";
+
+  bool hasFlags = advContains(pl, 0x01, &flags, 1);
+  bool hasApp   = advContains(pl, 0x19, appearance, 2);
+  bool hasHid   = advContains(pl, 0x03, hidSvc, 2) || advContains(pl, 0x02, hidSvc, 2);
+  bool hasName  = advContains(pl, 0x09, (const uint8_t *)name, strlen(name));
+
+  char d[160];
+  snprintf(d, sizeof(d), "len=%u flags=%d appearance=%d hid1812=%d name=%d",
+           (unsigned)pl.size(), (int)hasFlags, (int)hasApp, (int)hasHid, (int)hasName);
+  record(hasFlags && hasApp && hasHid && hasName, "T9_ADV", d);
+}
+
+// ------------------------------------------------------- T10 identity -------
+// macOS keys devices by BLE address. A random address that changes on every
+// boot turns one board into a new "HID-Bridge-Test" row per power cycle, and
+// every stale row shows no Connect button. The address must be derived from the
+// efuse MAC (deterministic) and be a legal random-static address (top two bits
+// of the MSB = 11).
+
+static void testAddr() {
+  uint8_t mac[6] = {0};
+  esp_read_mac(mac, ESP_MAC_BT);
+  mac[0] |= 0xC0;
+
+  char want[24];
+  snprintf(want, sizeof(want), "%02x:%02x:%02x:%02x:%02x:%02x",
+           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+  NimBLEAddress own = NimBLEDevice::getAddress();
+  std::string   got = own.toString();
+
+  bool derivedStaticBits = (mac[0] & 0xC0) == 0xC0;
+  bool match            = (got == want);
+
+  char d[160];
+  snprintf(d, sizeof(d), "own=%s want=%s type=%u static_bits=%d",
+           got.c_str(), want, (unsigned)own.getType(), (int)derivedStaticBits);
+  record(match && derivedStaticBits, "T10_ADDR", d);
 }
 
 // ------------------------------------------------------- T7b adv diag --------
@@ -553,6 +644,8 @@ void setup() {
   STEP(testBle);
   STEP(diagAdv);
   STEP(testGatt);
+  STEP(testAdvPayload);
+  STEP(testAddr);
 
 #undef STEP
 
