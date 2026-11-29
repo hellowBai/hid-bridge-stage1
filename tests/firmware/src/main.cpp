@@ -41,6 +41,8 @@
 #include <MouseDevice.h>
 #include <NimBLEDevice.h>
 #include <NimBLEAdvertising.h>
+#include <WiFi.h>
+#include <WebServer.h>
 
 // NimBLE's ATT-database dump lives in the C stack; declaring it here keeps the
 // test self-contained without pulling another NimBLE header into the sketch.
@@ -651,6 +653,125 @@ static void typeAaaa() {
   }
 }
 
+// ------------------------------------------------------------ WiFi + RPC ---
+//
+// The board is expected to live on the "Kaltsit" network so the host can drive
+// it over HTTP instead of a serial cable. Serial stays the transport of record
+// (it works even when WiFi does not), but everything a test runner wants to
+// poke repeatedly — type a key, read the HID link state, force a report — is
+// also a plain GET, so the assertion side never needs a tty.
+//
+// Connecting is deliberately non-blocking. The self tests above must not wait
+// on DHCP, and four wrong passwords must not delay boot by 4 x 12 s: the state
+// machine below walks the candidate passwords from loop() instead.
+//
+// The password list exists because the AP's casing is unknown and WPA2
+// passphrases are case sensitive — "knights" and "Knights" are different keys.
+static const char    *WIFI_SSID   = "Kaltsit";
+static const char    *WIFI_PWDS[] = {"knights", "knight", "Knight", "Knights"};
+static const uint8_t  WIFI_NPWD   = 4;
+static const uint32_t WIFI_TRY_MS = 12000;
+
+static int           g_wifi_idx     = -1;    // -1 = never started
+static bool          g_wifi_up      = false;
+static bool          g_wifi_dead    = false; // gave up / explicitly disabled
+static unsigned long g_wifi_t0      = 0;
+static bool          g_http_started = false;
+static WebServer     g_http(80);
+
+static void httpRoutes() {
+  g_http.on("/state", HTTP_GET, []() {
+    std::string addr = NimBLEDevice::getAddress().toString();
+    char b[320];
+    snprintf(b, sizeof(b),
+             "{\"fw\":\"%s\",\"up_ms\":%lu,\"hid\":\"%s\",\"connected\":%s,"
+             "\"ble_addr\":\"%s\",\"salt\":%u,\"ip\":\"%s\",\"rssi\":%d,\"ch\":%d}",
+             FW_TAG, (unsigned long)millis(), g_hid_state,
+             g_hid.isConnected() ? "true" : "false",
+             addr.c_str(), (unsigned)hidBridgeAddrSalt,
+             WiFi.localIP().toString().c_str(), WiFi.RSSI(), WiFi.channel());
+    g_http.send(200, "application/json", b);
+  });
+
+  g_http.on("/type", HTTP_GET, []() {
+    if (!g_hid.isConnected()) {
+      g_http.send(409, "text/plain", "no host connected\n");
+      return;
+    }
+    typeAaaa();
+    g_http.send(200, "text/plain", "typed aaaa\\r\n");
+  });
+
+  g_http.on("/autotype", HTTP_GET, []() {
+    g_autotype    = !g_autotype;
+    g_autotype_at = millis();
+    g_http.send(200, "text/plain", g_autotype ? "autotype ON\n" : "autotype OFF\n");
+  });
+
+  g_http.on("/report", HTTP_GET, []() {
+    emitReport();
+    g_http.send(200, "text/plain", "report printed to serial\n");
+  });
+
+  g_http.onNotFound([]() {
+    g_http.send(404, "application/json", "{\"error\":\"unknown path\"}");
+  });
+
+  g_http.begin();
+  g_http_started = true;
+  emit("[WIFI] http rpc listening on :80 (/state /type /autotype /report)\r\n");
+}
+
+static void wifiKick() {
+  WiFi.mode(WIFI_STA);
+  // Keep the radio awake: modem sleep turns every small HTTP call into a
+  // multi-hundred-ms stall, and this link only carries control traffic.
+  WiFi.setSleep(false);
+  g_wifi_dead = false;
+  g_wifi_up   = false;
+  g_wifi_idx  = 0;
+  emitf("[WIFI] ssid=\"%s\" try 1/%u pw=\"%s\"", WIFI_SSID, WIFI_NPWD, WIFI_PWDS[0]);
+  WiFi.begin(WIFI_SSID, WIFI_PWDS[0]);
+  g_wifi_t0 = millis();
+}
+
+static void wifiPoll() {
+  if (g_wifi_dead || g_wifi_idx < 0) return;
+
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!g_wifi_up) {
+      g_wifi_up = true;
+      emitf("[WIFI] CONNECTED ssid=\"%s\" pw=\"%s\" ip=%s rssi=%d ch=%d",
+            WIFI_SSID, WIFI_PWDS[g_wifi_idx],
+            WiFi.localIP().toString().c_str(), WiFi.RSSI(), WiFi.channel());
+      if (!g_http_started) httpRoutes();
+    }
+    if (g_http_started) g_http.handleClient();
+    return;
+  }
+
+  if (g_wifi_up) {                       // link dropped after being up
+    g_wifi_up = false;
+    emit("[WIFI] link lost, will retry");
+    g_wifi_t0 = millis();
+    return;
+  }
+
+  if (millis() - g_wifi_t0 < WIFI_TRY_MS) return;
+
+  g_wifi_idx++;
+  if (g_wifi_idx >= (int)WIFI_NPWD) {
+    g_wifi_dead = true;
+    emitf("[WIFI] FAILED all %u passwords for ssid=\"%s\"", WIFI_NPWD, WIFI_SSID);
+    return;
+  }
+  emitf("[WIFI] try %d/%u pw=\"%s\"", g_wifi_idx + 1, WIFI_NPWD, WIFI_PWDS[g_wifi_idx]);
+  WiFi.disconnect(true);
+  delay(200);
+  WiFi.begin(WIFI_SSID, WIFI_PWDS[g_wifi_idx]);
+  g_wifi_t0 = millis();
+}
+
 // ---------------------------------------------------------------- report -----
 
 static void emitReport() {
@@ -722,6 +843,10 @@ void setup() {
   emit(">>> enter testFlashUpper\r\n");
   testFlashUpper();
   emitReport();
+
+  // WiFi is opt-in (`w` command), not automatic: bringing up the radio shares
+  // the single 2.4 GHz front end with BLE, and the keyboard path must be proven
+  // clean before anything is allowed to compete with it.
 }
 
 // ----------------------------------------------------------------- loop ------
@@ -789,6 +914,15 @@ void loop() {
       g_autotype = !g_autotype;
       g_autotype_at = millis();
       emitf("[CMD] autotype %s\r\n", g_autotype ? "ON" : "OFF");
+    } else if (c == 'w') {
+      emit("[CMD] wifi connect requested\r\n");
+      wifiKick();
+    } else if (c == 'W') {
+      emit("[CMD] wifi off\r\n");
+      g_wifi_dead = true;
+      g_wifi_up   = false;
+      WiFi.disconnect(true);
+      WiFi.mode(WIFI_OFF);
     }
   }
 
@@ -824,6 +958,8 @@ void loop() {
     g_last_report = millis();
     emitReport();
   }
+
+  wifiPoll();   // no-op until `w` is sent
 
   delay(20);
 }
