@@ -668,7 +668,7 @@ static void typeAaaa() {
 // The password list exists because the AP's casing is unknown and WPA2
 // passphrases are case sensitive — "knights" and "Knights" are different keys.
 static const char    *WIFI_SSID   = "Kaltsit";
-static const char    *WIFI_PWDS[] = {"knights", "knight", "Knight", "Knights"};
+static const char    *WIFI_PWDS[] = {"arknights", "knights", "knight", "Knights"};
 static const uint8_t  WIFI_NPWD   = 4;
 static const uint32_t WIFI_TRY_MS = 12000;
 
