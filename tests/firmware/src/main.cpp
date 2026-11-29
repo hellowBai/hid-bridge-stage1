@@ -680,6 +680,37 @@ static unsigned long g_wifi_t0      = 0;
 static bool          g_http_started = false;
 static WebServer     g_http(80);
 
+// Credentials can be overridden at runtime (`p <ssid> <password>`), stored in
+// NVS and tried before the built-in candidates. This keeps the real passphrase
+// out of the repository and out of every rebuild.
+static String        g_ssid_ovr;
+static String        g_pwd_ovr;
+
+static void loadWifiCreds() {
+  Preferences p;
+  if (p.begin("wifi", true)) {
+    g_ssid_ovr = p.getString("ssid", "");
+    g_pwd_ovr  = p.getString("pwd", "");
+    p.end();
+  }
+  if (g_ssid_ovr.length()) {
+    emitf("[WIFI] stored creds ssid=\"%s\" pw_len=%u",
+          g_ssid_ovr.c_str(), (unsigned)g_pwd_ovr.length());
+  }
+}
+
+static void saveWifiCreds(const String &ssid, const String &pwd) {
+  Preferences p;
+  if (!p.begin("wifi", false)) { emit("[WIFI] nvs open failed"); return; }
+  p.putString("ssid", ssid);
+  p.putString("pwd", pwd);
+  p.end();
+  g_ssid_ovr = ssid;
+  g_pwd_ovr  = pwd;
+  emitf("[WIFI] saved ssid=\"%s\" pw_len=%u (survives reboot, not in git)",
+        ssid.c_str(), (unsigned)pwd.length());
+}
+
 // Defined further down, next to the rest of the report machinery.
 static void emitReport();
 
@@ -750,11 +781,23 @@ static void wifiTask(void *) {
   // Modem sleep only costs latency on the control channel, which serial already
   // covers, so it is not worth a crash.
 
+  const String ssid = g_ssid_ovr.length() ? g_ssid_ovr : String(WIFI_SSID);
+
+  // Runtime credential first, then the historical guesses. The guesses stay
+  // only so a fresh board still has a chance before anyone types anything.
+  std::vector<String> pwds;
+  if (g_pwd_ovr.length()) pwds.push_back(g_pwd_ovr);
   for (uint8_t i = 0; i < WIFI_NPWD; i++) {
-    g_wifi_idx = i;
-    emitf("[WIFI] try %u/%u pw=\"%s\" heap=%u", (unsigned)(i + 1), WIFI_NPWD,
-          WIFI_PWDS[i], (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-    WiFi.begin(WIFI_SSID, WIFI_PWDS[i]);
+    if (g_pwd_ovr == WIFI_PWDS[i]) continue;
+    pwds.push_back(String(WIFI_PWDS[i]));
+  }
+
+  for (size_t i = 0; i < pwds.size(); i++) {
+    g_wifi_idx = (int)i;
+    emitf("[WIFI] try %u/%u ssid=\"%s\" pw=\"%s\" heap=%u", (unsigned)(i + 1),
+          (unsigned)pwds.size(), ssid.c_str(), pwds[i].c_str(),
+          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    WiFi.begin(ssid.c_str(), pwds[i].c_str());
     emit("[WIFI] begin returned");
 
     unsigned long t0 = millis();
@@ -762,7 +805,7 @@ static void wifiTask(void *) {
       if (WiFi.status() == WL_CONNECTED) {
         g_wifi_up = true;
         emitf("[WIFI] CONNECTED pw=\"%s\" ip=%s rssi=%d ch=%d",
-              WIFI_PWDS[i], WiFi.localIP().toString().c_str(),
+              pwds[i].c_str(), WiFi.localIP().toString().c_str(),
               WiFi.RSSI(), WiFi.channel());
         if (!g_http_started) httpRoutes();
         g_wifi_running = false;
@@ -771,14 +814,15 @@ static void wifiTask(void *) {
       }
       vTaskDelay(pdMS_TO_TICKS(200));
     }
-    emitf("[WIFI] pw=\"%s\" timed out", WIFI_PWDS[i]);
+    emitf("[WIFI] pw=\"%s\" timed out", pwds[i].c_str());
     WiFi.disconnect(true);
     vTaskDelay(pdMS_TO_TICKS(400));
   }
 
   g_wifi_dead    = true;
   g_wifi_running = false;
-  emitf("[WIFI] FAILED all %u passwords for ssid=\"%s\"", WIFI_NPWD, WIFI_SSID);
+  emitf("[WIFI] FAILED all %u passwords for ssid=\"%s\"",
+        (unsigned)pwds.size(), ssid.c_str());
   vTaskDelete(nullptr);
 }
 
@@ -881,6 +925,7 @@ void setup() {
   STEP(testHeap);
   STEP(testPartitions);
   loadAddrSalt();   // must run before begin(): the library reads it in its task
+  loadWifiCreds();  // NVS-stored ssid/password, if `p` was ever used
   STEP(testBle);
   STEP(diagAdv);
   STEP(testGatt);
@@ -977,6 +1022,22 @@ void loop() {
     } else if (c == 'l') {
       emit("[CMD] wifi scan requested\r\n");
       wifiScanKick();
+    } else if (c == 'p') {
+      // p <ssid> <password>   — store new credentials, then start WiFi.
+      // Lets the operator set the real passphrase without putting it in git or
+      // rebuilding; it lands in NVS and survives reboots.
+      String line = Serial.readStringUntil('\n');
+      line.trim();
+      int sp = line.indexOf(' ');
+      if (sp <= 0) {
+        emit("[CMD] usage: p <ssid> <password>\r\n");
+      } else {
+        String ssid = line.substring(0, sp);
+        String pwd  = line.substring(sp + 1);
+        saveWifiCreds(ssid, pwd);
+        emit("[CMD] starting wifi with new creds\r\n");
+        wifiKick();
+      }
     } else if (c == 'W') {
       emit("[CMD] wifi off\r\n");
       g_wifi_dead    = true;
