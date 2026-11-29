@@ -1,5 +1,6 @@
 #include "BleConnectionStatus.h"
 #include "BLEHostConfiguration.h"
+#include <Arduino.h>             // [HID-Bridge patch] Serial diagnostics
 #include <NimBLEAdvertising.h>   // [HID-Bridge patch] needed to restart advertising
 #include <NimBLEDevice.h>        // [HID-Bridge patch] NimBLEDevice::startSecurity()
 
@@ -36,7 +37,10 @@ void BleConnectionStatus::onConnect(NimBLEServer *pServer, NimBLEConnInfo& connI
     // connection stayed unencrypted forever, no HID device was ever created and
     // the pairing row sat at "Not Connected" with no Connect button. A real
     // keyboard calls ble_gap_security_initiate() right after connect; so do we.
-    NimBLEDevice::startSecurity(connInfo.getConnHandle());
+    int rc = 0;
+    bool ok = NimBLEDevice::startSecurity(connInfo.getConnHandle(), &rc);
+    Serial.printf("[SEC] onConnect ch=%u startSecurity ok=%d rc=%d\n",
+                  (unsigned)connInfo.getConnHandle(), (int)ok, rc);
 }
 
 void BleConnectionStatus::onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason)
@@ -67,4 +71,6 @@ bool BleConnectionStatus::isConnected(){
 void BleConnectionStatus::onAuthenticationComplete(NimBLEConnInfo& connInfo)
 {
     this->connected = true;
+    Serial.printf("[SEC] auth complete encrypted=%d bonded=%d\n",
+                  (int)connInfo.isEncrypted(), (int)connInfo.isBonded());
 }
