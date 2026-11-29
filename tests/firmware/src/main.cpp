@@ -670,6 +670,23 @@ void setup() {
 static unsigned long g_last_report = 0;
 
 void loop() {
+  // One-letter control channel, so the test runner never has to poke DTR/RTS.
+  // Electrical reset on this board is a minefield: the classic sequence parks
+  // the chip in the ROM bootloader and it then ignores further EN pulses, which
+  // is exactly how a "reset the board" helper ends up bricking the session.
+  //   r = reboot (address-stability test needs several real boots)
+  //   i = print a status report now
+  while (Serial.available() > 0) {
+    int c = Serial.read();
+    if (c == 'r') {
+      emit("[CMD] reboot requested\r\n");
+      delay(150);
+      esp_restart();
+    } else if (c == 'i') {
+      emitReport();
+    }
+  }
+
   bool conn = g_hid.isConnected();
 
   if (conn && !g_was_connected) {
