@@ -317,6 +317,13 @@ void BleCompositeHID::taskServer(void *pvParameter)
 
     // Start BLE advertisement
     NimBLEAdvertising *pAdvertising = pServer->getAdvertising();
+    // [HID-Bridge patch] Fast advertising: 20 ms (0x20 * 0.625 ms).
+    // NimBLEAdvertising's params are zero-initialised, so the interval was left
+    // at 0 and the controller fell back to its own much slower default. A slow
+    // interval means macOS's scan window can repeatedly miss the packet, which
+    // looks exactly like "the device is there but cannot be connected".
+    pAdvertising->setMinInterval(0x20);
+    pAdvertising->setMaxInterval(0x20);
     pAdvertising->setAppearance(hidType);
     pAdvertising->setName(BleCompositeHIDInstance->deviceName);
     pAdvertising->addServiceUUID(BleCompositeHIDInstance->_hid->getHidService()->getUUID());
