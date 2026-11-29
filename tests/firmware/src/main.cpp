@@ -320,13 +320,30 @@ static void dumpAdvField(const char *tag, const std::vector<uint8_t> &p) {
 // ------------------------------------------------------------ GAP tap --------
 // Taps every BLE GAP event so a failed connect leaves a reason code on the wire
 // instead of just a silent spinner in the host UI.
+//
+// Counters are kept because a serial reader is usually attached *after* the
+// user clicked Connect. Re-emitting a running tally in every period report means
+// the evidence is never missed, no matter when the port is opened.
+
+static volatile uint32_t g_gap_total = 0;
+static volatile int      g_gap_conn  = 0;
+static volatile int      g_gap_disc  = 0;
+static volatile int      g_gap_enc   = 0;
+static volatile int      g_gap_last_type   = -1;
+static volatile int      g_gap_last_status = -1;
 
 static int gapLog(ble_gap_event *ev, void *arg) {
+  g_gap_total++;
+  g_gap_last_type = (int)ev->type;
   switch (ev->type) {
     case BLE_GAP_EVENT_CONNECT:
+      g_gap_conn++;
+      g_gap_last_status = ev->connect.status;
       emitf("[GAP] CONNECT status=%d", ev->connect.status);
       break;
     case BLE_GAP_EVENT_DISCONNECT:
+      g_gap_disc++;
+      g_gap_last_status = ev->disconnect.reason;
       emitf("[GAP] DISCONNECT reason=0x%02X", ev->disconnect.reason);
       break;
     case BLE_GAP_EVENT_ADV_COMPLETE:
@@ -334,12 +351,16 @@ static int gapLog(ble_gap_event *ev, void *arg) {
       break;
     case BLE_GAP_EVENT_CONN_UPDATE:
       // this NimBLE build carries only status + conn_handle in the event
+      g_gap_last_status = ev->conn_update.status;
       emitf("[GAP] CONN_UPDATE status=%d", ev->conn_update.status);
       break;
     case BLE_GAP_EVENT_ENC_CHANGE:
+      g_gap_enc++;
+      g_gap_last_status = ev->enc_change.status;
       emitf("[GAP] ENC_CHANGE status=%d", ev->enc_change.status);
       break;
     case BLE_GAP_EVENT_PASSKEY_ACTION:
+      g_gap_last_status = ev->passkey.params.action;
       emitf("[GAP] PASSKEY action=%d", ev->passkey.params.action);
       break;
     case BLE_GAP_EVENT_REPEAT_PAIRING:
@@ -451,6 +472,11 @@ static void emitReport() {
   }
 
   emitf("[HID] state=%s", g_hid_state);
+  // Running GAP tally: this is the line to look at when the host spinner says
+  // "connecting" — if total stays 0, no CONNECT_IND ever reached the controller.
+  emitf("[GAPT] total=%u conn=%d disc=%d enc=%d last=%d st=%d",
+        (unsigned)g_gap_total, g_gap_conn, g_gap_disc, g_gap_enc,
+        g_gap_last_type, g_gap_last_status);
   emitf("###TEST_END static=%d/%d hid=%s", g_passed, g_total, g_hid_state);
 }
 
