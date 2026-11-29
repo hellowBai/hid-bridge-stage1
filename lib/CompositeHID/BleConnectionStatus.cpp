@@ -26,6 +26,16 @@ void BleConnectionStatus::onConnect(NimBLEServer *pServer, NimBLEConnInfo& connI
     }
 
     pServer->updateConnParams(connInfo.getConnHandle(), minInterval, maxInterval, latency, timeout);
+
+    // [HID-Bridge patch] Ask the host to bond the moment the link comes up.
+    //
+    // HID over GATT may only be used on an encrypted link, but nothing in this
+    // library ever initiated security: the peripheral just waited for the host
+    // to do it. macOS does not volunteer it from the GATT client side, so the
+    // connection stayed unencrypted forever, no HID device was ever created and
+    // the pairing row sat at "Not Connected" with no Connect button. A real
+    // keyboard calls ble_gap_security_initiate() right after connect; so do we.
+    pServer->startSecurity(connInfo.getConnHandle());
 }
 
 void BleConnectionStatus::onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason)
