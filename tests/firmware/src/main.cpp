@@ -382,13 +382,15 @@ static void testAdvPayload() {
   NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
   if (!adv) { record(false, "T9_ADV", "adv=null"); return; }
 
-  // The library fills the payload from its own task; give it a moment instead
-  // of racing it (diagAdv printed a 3-byte payload once for exactly this
-  // reason).
+  // The library fills the payload from its own task, and on a cold boot that
+  // task can take several seconds (NimBLE init + service registration). A 3 s
+  // budget made this test fail only on the very first boot after flashing -
+  // flaky tests are worse than no tests, so wait for the advertisement to be
+  // populated instead of guessing a duration.
   std::vector<uint8_t> pl;
-  for (int i = 0; i < 30; i++) {
+  for (int i = 0; i < 120; i++) {
     pl = adv->getAdvertisementData().getPayload();
-    if (pl.size() > 10) break;
+    if (pl.size() > 10 && adv->isAdvertising()) break;
     delay(100);
   }
 
