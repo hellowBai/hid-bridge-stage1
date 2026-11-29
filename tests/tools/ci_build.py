@@ -158,10 +158,28 @@ def download(run_id):
         raise SystemExit("artifact %s not found in run %s" % (ARTIFACT, run_id))
     os.makedirs(OUT, exist_ok=True)
     zpath = os.path.join(OUT, ARTIFACT + ".zip")
-    sh(["curl", "-sSL", "-H", "Authorization: Bearer " + token(),
-        "-H", "Accept: application/vnd.github+json",
-        "-o", zpath,
-        "https://api.github.com/repos/%s/actions/artifacts/%s/zip" % (OWNER_REPO, art["id"])])
+
+    # The artifact endpoint 302-redirects to blob storage and the transfer does
+    # occasionally stop early. A truncated zip used to surface as an uncaught
+    # BadZipFile *after* the build had already succeeded, so the log ended on
+    # "-> success" with no firmware and no explanation. Verify and retry here.
+    url = ("https://api.github.com/repos/%s/actions/artifacts/%s/zip"
+           % (OWNER_REPO, art["id"]))
+    for attempt in range(1, 4):
+        if os.path.exists(zpath):
+            os.remove(zpath)
+        sh(["curl", "-sSL", "--retry", "5", "--retry-delay", "2", "--retry-all-errors",
+            "-H", "Authorization: Bearer " + token(),
+            "-H", "Accept: application/vnd.github+json",
+            "-o", zpath, url])
+        size = os.path.getsize(zpath) if os.path.exists(zpath) else 0
+        if size and zipfile.is_zipfile(zpath):
+            break
+        log("artifact download truncated (%d B, attempt %d/3), retrying" % (size, attempt))
+        time.sleep(3)
+    else:
+        raise SystemExit("artifact %s could not be downloaded intact" % art["id"])
+
     with zipfile.ZipFile(zpath) as z:
         z.extractall(OUT)
     os.remove(zpath)

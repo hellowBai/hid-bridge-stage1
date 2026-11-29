@@ -14,8 +14,9 @@ ESP32-S3-N16R8 做的一块 **WiFi / 串口 → 蓝牙 HID 桥**板：主机通�
 |---|---|
 | BLE HID 键盘（打字） | ✅ 已实测，Windows 上 `t` 命令成功打出 `aaaa` |
 | BLE HID 鼠标（移动/点击） | ✅ 描述符已包含，开机演示会画方块并点击一次 |
-| 串口控制通道 | ✅ `r i n s t T w W` |
-| WiFi + HTTP RPC | ⚠️ 代码就绪，板子在 `w` 命令下曾 panic，已改为独立任务，待验证 |
+| 串口控制通道 | ✅ `r i n s t T w W l p` 全部可用 |
+| WiFi + HTTP RPC | ✅ 已连通实测：`ip=192.168.10.106`、`/state` `/type` `/autotype` 全部返回正常 |
+| WiFi 与 BLE 共存 | ✅ WiFi 连上后 `enc=2 conn=1`，键盘仍可用 |
 | macOS 系统级配对 | ⚠️ 系统能识别为 Keyboard，但配对入口受限于 macOS UI，用手机/Windows 更省事 |
 
 ---
@@ -143,6 +144,8 @@ python3 测试/tools/serial_cmd.py <命令> --read <秒数>
 | `T` | 切换持续打字（1 行/秒） | 肉眼观察，不用反复发命令 |
 | `w` | 启动 WiFi（依次试密码） | 打开 HTTP RPC |
 | `W` | 关闭 WiFi | 停止 RPC，把射频让给 BLE |
+| `l` | 扫描并列出周围 AP | 判断「密码错」还是「SSID 不在范围内」 |
+| `p <ssid> <密码>` | 存入 NVS 并立刻连 | 换网/改密码，**不用重新编译**，密码也不进仓库 |
 
 示例：
 
@@ -173,16 +176,27 @@ python3 测试/tools/serial_cmd.py n --read 3    # 换身份
 
 ### 5.2 WiFi + HTTP RPC
 
-固件内置 AP 配置（大小写逐个试，因为 WPA2 密码区分大小写）：
+固件默认目标网络：SSID `Kaltsit`，密码 `arknights`（`WIFI_PWDS` 候选表里排第一，
+后面几个是历史猜测，只用于新板子在没人配置时碰运气）。
 
-```cpp
-static const char    *WIFI_SSID   = "Kaltsit";
-static const char    *WIFI_PWDS[] = {"knights", "knight", "Knight", "Knights"};
+换网或改密码不需要重新编译：
+
+```bash
+python3 测试/tools/serial_cmd.py "p Kaltsit arknights" --read 20
+# 凭据写进 NVS，掉电不丢，且不会出现在 git 里
 ```
 
 ```bash
 python3 测试/tools/serial_cmd.py w --read 25
-# 日志里出现 [WIFI] CONNECTED pw="..." ip=192.168.x.x rssi=... ch=... 即成功
+# 看到 [WIFI] CONNECTED pw="..." ip=192.168.x.x rssi=... ch=... 即成功
+```
+
+看不到目标 AP 时先扫一遍：
+
+```bash
+python3 测试/tools/serial_cmd.py l --read 20
+# [WIFI] scan found=12
+#   [ 1] Kaltsit  rssi= -21 ch= 1 enc   <== target
 ```
 
 拿到 IP 后（**先在电脑上连同一个 WiFi**）：
@@ -263,7 +277,7 @@ macOS 专用工具的两个硬约束（踩过）：
 | `enc=0` 一直是明文 | 外设没主动请求加密 | 库已在 `onConnect` 调 `NimBLEDevice::startSecurity()`，若仍 0 查 SMP 失败码 `st=` |
 | 蓝牙面板没有「连接」按钮 | appearance 是 `0x03C0`（通用 HID），或 GATT 表为空 | appearance 改 `0x03C1`；确认 `T8_GATT` 句柄非 0 |
 | 改了服务但主机看不到新服务 | macOS 按**地址**缓存 GATT 表 | 发 `n` 换地址，让它当新设备重新发现 |
-| `RESET 4 PANIC` | WiFi 在 8 KB 的 loop 任务里初始化，栈溢出 | 已改为独立 12 KB 任务；看最后一行 `[WIFI] step N` 定位 |
+| `RESET 4 PANIC`（发 `w` 后） | 两次原因：① WiFi 在 8KB 的 loop 任务里初始化，栈溢出；② 改到 12KB 独立任务后仍崩在 `WiFi.setSleep(false)` | 已删除 `setSleep` 调用，WiFi 起在 12KB 任务里；若再崩看最后一行 `[WIFI] step N` |
 | 烧录时卡 `connecting...` | 芯片在 ROM/下载模式 | 按住 BOOT 点 RST 后重试；或拔插 USB |
 | 设置面板点了没反应 | 设置窗口被别的窗口盖住，点击落到别处 | 先 `open -a "System Settings"` 置前再点 |
 
@@ -286,3 +300,27 @@ macOS 专用工具的两个硬约束（踩过）：
 2. 改完必须 `ci_build.py` 触发编译——本地没有工具链。
 3. 新增服务/特征后，老设备需要用 `n` 换地址才会被重新发现。
 4. 烧录一律 app-only，除非明确要重刷分区表。
+
+---
+
+## 11. 实机验证记录（2026-11-30 01:05）
+
+| 项 | 结果 |
+|---|---|
+| WiFi 连接 | `[WIFI] CONNECTED pw="arknights" ip=192.168.10.106 rssi=-19 ch=1` |
+| 板子看到的 AP | `[WIFI] scan found=12`，`Kaltsit` rssi=-21 ch=1（就在旁边） |
+| HTTP `/state` | `{"fw":"boardtest-v1","hid":"DONE","connected":true,"ble_addr":"ce:68:c7:83:9f:ed","salt":2,"ip":"192.168.10.106","rssi":-21,"ch":1}` |
+| HTTP `/type` | `typed aaaa\r`，设备侧 `enc=2 conn=1` |
+| HTTP `/autotype` | `autotype ON` → 再请求 `autotype OFF` |
+| WiFi + BLE 共存 | ✅ WiFi 起来后 HID 仍 `state=DONE`、`enc=2`，键盘可用 |
+
+两个「看起来像密码错」的坑，排查顺序记下来：
+
+1. 先 `l` 扫一遍，确认目标 SSID 在不在范围里（本次 rssi=-21，说明就在旁边）。
+2. 能扫到但连不上，才是密码问题；密码用 `p <ssid> <密码>` 直接写进 NVS 试，不用重编译。
+
+`WiFi.setSleep(false)` 是导致 `RESET 4 PANIC` 的真正元凶：
+
+- 第一次 `w` 就 panic，日志停在 `[WIFI] step 2: sleep=off`
+- 把它移到 12KB 独立任务后**仍然**崩在同一行 → 与栈大小无关，是 `esp_wifi_set_ps()` 在接口还没起来时被调用
+- 删掉该调用后 WiFi 正常；代价只是 modem sleep 带来一点延迟，控制通道有串口兜底，可以接受

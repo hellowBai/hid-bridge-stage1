@@ -30,9 +30,11 @@ python3 tests/tools/serial_cmd.py t --read 5                   # type "aaaa\r" o
 ```
 
 Serial commands: `r` reboot · `i` status report · `n` new identity (salt+1) ·
-`s` salt=0 · `t` type once · `T` toggle autotype · `w`/`W` WiFi on/off.
+`s` salt=0 · `t` type once · `T` toggle autotype · `w`/`W` WiFi on/off ·
+`l` scan APs · `p <ssid> <password>` store credentials in NVS (no rebuild).
 
-HTTP (after `w` connects): `GET /state` `/type` `/autotype` `/report`.
+HTTP (after `w` connects, default AP `Kaltsit`): `GET /state` `/type` `/autotype` `/report`.
+Verified end to end: `ip=192.168.10.106`, BLE stays encrypted (`enc=2`) while WiFi is up.
 
 ## Flashing
 
