@@ -10,9 +10,11 @@
 #include "BleConnectionStatus.h"
 #include "ArduinoDefines.h"
 
-// Defined by the application: XORed into the BLE address before the
-// random-static bits are forced on. 0 keeps the plain efuse-derived address.
-extern uint8_t hidBridgeAddrSalt;
+// XORed into the BLE address before the random-static bits are forced on.
+// 0 keeps the plain efuse-derived address. Defined weak so the application can
+// override it (a strong definition in the sketch wins); keeping a default here
+// also means the library still links in builds that do not care about it.
+__attribute__((weak)) uint8_t hidBridgeAddrSalt = 0;
 
 #include <sstream>
 #include <iostream>
