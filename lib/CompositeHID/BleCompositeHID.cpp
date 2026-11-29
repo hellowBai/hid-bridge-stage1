@@ -13,6 +13,7 @@
 #include <sstream>
 #include <iostream>
 #include <iomanip>
+#include "esp_mac.h"
 
 
 #if defined(CONFIG_ARDUHAL_ESP_LOG)
@@ -183,14 +184,33 @@ void BleCompositeHID::taskServer(void *pvParameter)
     //esp_base_mac_addr_set(&newMACAddress[0]); // Set new MAC address 
     NimBLEDevice::init(BleCompositeHIDInstance->deviceName);
 
-    // [HID-Bridge patch] Use a fixed RANDOM STATIC BLE address so macOS treats
-    // this as a brand-new peripheral and drops stale cache from previous pairings.
-    // Static random address requirements: bit6 of byte[0] = 1, bytes must not be
-    // all 0x00 or all 0xFF. 0xC3... satisfies this and differs from the efuse MAC.
-    NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);
+    // [HID-Bridge patch] Pin a stable random-static BLE address.
+    //
+    // Why this matters: the ESP32 has no public BLE address, so NimBLE generates
+    // a fresh random-static address on every boot. macOS keys paired devices by
+    // address, so each power cycle looked like a brand-new peripheral - the
+    // Bluetooth pane ended up with one dead "HID-Bridge-Test" row per reboot,
+    // none of which could be connected.
+    //
+    // Two mistakes in the first version of this patch, both fixed here:
+    //   1. setOwnAddr(const uint8_t*) passes the bytes straight through to
+    //      ble_hs_id_set_rnd(), which validates the *last* byte (addr[5] & 0xC0)
+    //      because it expects little-endian storage order. The address was given
+    //      in display order, so the check failed with BLE_ERR_INV_HCI_CMD_PARMS
+    //      and the call silently did nothing. The NimBLEAddress overload below
+    //      lets the library reverse the bytes correctly.
+    //   2. setOwnAddrType() ran first and returns an error while no random
+    //      address exists yet, so m_ownAddrType was never updated either.
+    //
+    // The address is derived from the efuse MAC so it survives reboots and
+    // reflashes; the top two bits of the MSB are forced to 11 as random-static
+    // addresses require.
     {
-        static const uint8_t hidBridgeAddr[6] = {0xC3, 0xA7, 0x4B, 0x2E, 0x91, 0x5D};
-        NimBLEDevice::setOwnAddr(hidBridgeAddr);
+        uint8_t mac[6] = {0};
+        esp_read_mac(mac, ESP_MAC_BT);
+        mac[0] |= 0xC0;
+        NimBLEDevice::setOwnAddr(NimBLEAddress(mac, BLE_ADDR_RANDOM));
+        NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);  // must run AFTER setOwnAddr
     }
     //Set the 2M PHY as default for tx and rx. Should be safe to add since if there's no compatibility or unrealibility the bt adapter on the host will re-negotiate this.
     //NimBLE-Arduino 2.x only exposes setDefaultPhy() when extended advertising is
@@ -286,7 +306,11 @@ void BleCompositeHID::taskServer(void *pvParameter)
     BleCompositeHIDInstance->_hid->setHidInfo(0x00, 0x01);
 
     // NimBLEDevice::setSecurityAuth(BLE_SM_PAIR_AUTHREQ_BOND);  //BLE_SM_PAIR_AUTHREQ_SC
-	NimBLEDevice::setSecurityAuth(true, false, false); // enable bonding, no MITM, no SC
+    // [HID-Bridge patch] Secure Connections + bonding, no MITM.
+    // Legacy pairing is what macOS chokes on for HID peripherals: it keeps the
+    // "connecting..." spinner forever instead of completing the link. There is
+    // no display or keypad here, so Just Works (SC, no MITM) is the right mode.
+    NimBLEDevice::setSecurityAuth(true, false, true); // bonding, no MITM, SC
 
     // Call onStarted on derived class instances
     BleCompositeHIDInstance->onStarted(pServer);
