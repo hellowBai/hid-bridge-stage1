@@ -477,6 +477,17 @@ static void emitReport() {
   emitf("[GAPT] total=%u conn=%d disc=%d enc=%d last=%d st=%d",
         (unsigned)g_gap_total, g_gap_conn, g_gap_disc, g_gap_enc,
         g_gap_last_type, g_gap_last_status);
+  // Is the peripheral actually on the air right now? NimBLE stops advertising
+  // the moment a central connects and the library never used to restart it, so
+  // after one connection the board went silent until reboot - from another
+  // host's point of view the device simply stops being connectable.
+  {
+    NimBLEAdvertising *a = NimBLEDevice::getAdvertising();
+    NimBLEServer      *s = NimBLEDevice::getServer();
+    emitf("[ADVS] adv=%d conns=%d",
+          a ? (int)a->isAdvertising() : -1,
+          s ? (int)s->getConnectedCount() : -1);
+  }
   emitf("###TEST_END static=%d/%d hid=%s", g_passed, g_total, g_hid_state);
 }
 
