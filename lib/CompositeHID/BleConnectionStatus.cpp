@@ -35,7 +35,7 @@ void BleConnectionStatus::onConnect(NimBLEServer *pServer, NimBLEConnInfo& connI
     // connection stayed unencrypted forever, no HID device was ever created and
     // the pairing row sat at "Not Connected" with no Connect button. A real
     // keyboard calls ble_gap_security_initiate() right after connect; so do we.
-    pServer->startSecurity(connInfo.getConnHandle());
+    NimBLEDevice::startSecurity(connInfo.getConnHandle());
 }
 
 void BleConnectionStatus::onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason)
