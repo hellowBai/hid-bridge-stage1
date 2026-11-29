@@ -36,6 +36,7 @@
 #include <esp_mac.h>
 #include <esp_heap_caps.h>
 #include <BleCompositeHID.h>
+#include <Preferences.h>
 #include <KeyboardDevice.h>
 #include <MouseDevice.h>
 #include <NimBLEDevice.h>
@@ -282,6 +283,20 @@ static void testPartitions() {
 
 // ---------------------------------------------------------------- T7 BLE -----
 
+// XORed into the BLE address by the library. Hosts cache GATT per address, so
+// this is the lever that gives the board a brand-new identity (and therefore a
+// forced re-discovery) without touching the hardware.
+uint8_t hidBridgeAddrSalt = 0;
+
+static void loadAddrSalt() {
+  Preferences p;
+  if (p.begin("hidbr", true)) {
+    hidBridgeAddrSalt = p.getUChar("salt", 0);
+    p.end();
+  }
+  emitf("[ID] addr_salt=%u\r\n", (unsigned)hidBridgeAddrSalt);
+}
+
 static KeyboardDevice  *g_kb  = nullptr;
 static MouseDevice     *g_ms  = nullptr;
 static BleCompositeHID  g_hid("HID-Bridge-Test", "HID-Bridge-Test", 100);
@@ -431,6 +446,7 @@ static void testAdvPayload() {
 static void testAddr() {
   uint8_t mac[6] = {0};
   esp_read_mac(mac, ESP_MAC_BT);
+  mac[0] ^= hidBridgeAddrSalt;
   mac[0] |= 0xC0;
 
   char want[24];
@@ -660,6 +676,7 @@ void setup() {
   STEP(testPsram);
   STEP(testHeap);
   STEP(testPartitions);
+  loadAddrSalt();   // must run before begin(): the library reads it in its task
   STEP(testBle);
   STEP(diagAdv);
   STEP(testGatt);
@@ -697,6 +714,21 @@ void loop() {
       esp_restart();
     } else if (c == 'i') {
       emitReport();
+    } else if (c == 'n') {
+      // New identity: hosts cache the GATT table per address, so after a
+      // firmware change that adds services the only reliable way to make an
+      // already-paired host re-discover is a new address.
+      Preferences p;
+      uint8_t next = 1;
+      if (p.begin("hidbr", false)) {
+        next = (uint8_t)(p.getUChar("salt", 0) + 1);
+        if (next == 0) next = 1;
+        p.putUChar("salt", next);
+        p.end();
+      }
+      emitf("[CMD] new identity salt=%u, rebooting\r\n", (unsigned)next);
+      delay(150);
+      esp_restart();
     }
   }
 
