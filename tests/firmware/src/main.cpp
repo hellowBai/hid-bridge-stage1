@@ -317,6 +317,46 @@ static void dumpAdvField(const char *tag, const std::vector<uint8_t> &p) {
   emitf("[ADV] %s len=%u %s", tag, (unsigned)p.size(), hex);
 }
 
+// ------------------------------------------------------------ GAP tap --------
+// Taps every BLE GAP event so a failed connect leaves a reason code on the wire
+// instead of just a silent spinner in the host UI.
+
+static void gapLog(ble_gap_event *ev, void *arg) {
+  switch (ev->type) {
+    case BLE_GAP_EVENT_CONNECT:
+      emitf("[GAP] CONNECT status=%d", ev->connect.status);
+      break;
+    case BLE_GAP_EVENT_DISCONNECT:
+      emitf("[GAP] DISCONNECT reason=0x%02X", ev->disconnect.reason);
+      break;
+    case BLE_GAP_EVENT_ADV_COMPLETE:
+      emit("[GAP] ADV_COMPLETE\r\n");
+      break;
+    case BLE_GAP_EVENT_CONN_UPDATE:
+      emitf("[GAP] CONN_UPDATE status=%d itvl_min=%u", ev->conn_update.status,
+            ev->conn_update.conn_params.itvl_min);
+      break;
+    case BLE_GAP_EVENT_ENC_CHANGE:
+      emitf("[GAP] ENC_CHANGE status=%d", ev->enc_change.status);
+      break;
+    case BLE_GAP_EVENT_PASSKEY_ACTION:
+      emitf("[GAP] PASSKEY action=%d", ev->passkey.params.action);
+      break;
+    case BLE_GAP_EVENT_REPEAT_PAIRING:
+      emit("[GAP] REPEAT_PAIRING\r\n");
+      break;
+    case BLE_GAP_EVENT_MTU:
+      emitf("[GAP] MTU value=%u", ev->mtu.value);
+      break;
+    case BLE_GAP_EVENT_SUBSCRIBE:
+      emitf("[GAP] SUBSCRIBE attr=%u", ev->subscribe.attr_handle);
+      break;
+    default:
+      emitf("[GAP] type=%d", (int)ev->type);
+      break;
+  }
+}
+
 static void diagAdv() {
   // begin() spawns the GATT server from inside its own task, so at this point
   // the server may still be null. Dereferencing that null pointer is a hard
@@ -347,30 +387,21 @@ static void diagAdv() {
   emit("[ADV] -- step: payload done\r\n");
 
   // -------------------------------------------------------------- identity --
-  // NimBLE on ESP32 has no public BLE address: on every boot it generates a
-  // brand-new random static address. macOS keys devices by address, so each
-  // power cycle looked like a different device — that is exactly why the
-  // Bluetooth pane ended up with three separate "HID-Bridge-Test" rows that can
-  // never be connected (stale "remembered but not in range" entries).
+  // The address is now pinned inside BleCompositeHID::start(), before the server
+  // starts advertising, so the advertisement is continuous from the first packet
+  // and the board keeps one identity across reboots.
   //
-  // Deriving the address from the efuse MAC instead pins the board to one
-  // stable identity across power cycles and reflashes.
-  uint8_t mac[6] = {0};
-  esp_read_mac(mac, ESP_MAC_BT);
-  mac[0] |= 0xC0;  // random static address: the two top bits must both be 1
+  // Do NOT stop/restart advertising here: doing that at runtime left the host
+  // advertising flag true while no packets were actually on the air, so macOS
+  // showed the device and spun forever on "connecting" without ever issuing a
+  // CONNECT_IND — the board logged zero GAP events for 45 s straight.
+  emitf("[ID] adv_unchanged=%d", (int)adv->isAdvertising());
 
-  adv->stop();  // the address can only change while advertising is off
-  bool addr_ok  = NimBLEDevice::setOwnAddr(NimBLEAddress(mac, 0));
-  bool type_ok  = NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);
-  bool start_ok = adv->start();
-  emitf("[ID] efuse=%02X:%02X:%02X:%02X:%02X:%02X addr_ok=%d type_ok=%d adv_restart=%d",
-        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
-        (int)addr_ok, (int)type_ok, (int)start_ok);
-
-  NimBLEAddress after = NimBLEDevice::getAddress();
-  std::string   s2    = after.toString();
-  emitf("[ID] own_addr_now=%s addr_type=%u", s2.c_str(), (unsigned)after.getType());
-  dumpAdvField("adv_final", adv->getAdvertisementData().getPayload());
+  // Bypass listener: ble_gap_event_listener_register() taps the event stream
+  // without replacing BLECompositeHID's own handler, so this cannot break
+  // onConnect/onDisconnect.
+  NimBLEDevice::setCustomGapHandler(gapLog, nullptr);
+  emit("[ID] gap_listener=on\r\n");
 }
 
 // ------------------------------------------------------------- T8 HID --------
