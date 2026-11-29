@@ -41,6 +41,10 @@
 #include <MouseDevice.h>
 #include <NimBLEDevice.h>
 #include <NimBLEAdvertising.h>
+
+// NimBLE's ATT-database dump lives in the C stack; declaring it here keeps the
+// test self-contained without pulling another NimBLE header into the sketch.
+extern "C" void ble_gatts_show_local(void);
 #include <vector>
 #include <string>
 
@@ -377,6 +381,12 @@ static void testGatt() {
 
   bool ok = hid->getHandle() != 0 && ref != nullptr && ref->getHandle() != 0 &&
             notifyOn && rmapLen > 0;
+  // Dump the real ATT database: the only way to tell "registered" from
+  // "actually present in the table the host will discover".
+  emit("--- local ATT database ---\r\n");
+  ble_gatts_show_local();
+  emit("--- end ATT database ---\r\n");
+
   record(ok, "T8_GATT", detail);
 }
 
