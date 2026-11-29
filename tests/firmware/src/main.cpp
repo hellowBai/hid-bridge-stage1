@@ -679,6 +679,9 @@ static unsigned long g_wifi_t0      = 0;
 static bool          g_http_started = false;
 static WebServer     g_http(80);
 
+// Defined further down, next to the rest of the report machinery.
+static void emitReport();
+
 static void httpRoutes() {
   g_http.on("/state", HTTP_GET, []() {
     std::string addr = NimBLEDevice::getAddress().toString();
