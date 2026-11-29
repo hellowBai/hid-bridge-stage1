@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'tests/firmware/**'
+      - 'lib/**'
+      - 'boards/**'
       - '.github/workflows/test-build.yml'
   workflow_dispatch:
 
