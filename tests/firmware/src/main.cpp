@@ -734,18 +734,28 @@ static void httpRoutes() {
 // again the last line on the wire names the guilty call instead of leaving a
 // bare "RESET 4 PANIC".
 static void wifiTask(void *) {
+  emitf("[WIFI] heap before: int=%u psram=%u",
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+
   emit("[WIFI] step 1: mode=STA");
   WiFi.mode(WIFI_STA);
-  emit("[WIFI] step 1: ok");
+  emitf("[WIFI] step 1: ok heap=%u",
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 
-  emit("[WIFI] step 2: sleep=off");
-  WiFi.setSleep(false);
-  emit("[WIFI] step 2: ok");
+  // NOTE: WiFi.setSleep(false) is deliberately NOT called here.
+  // It was the call that killed the chip on the previous build: the last line
+  // on the wire was "step 2: sleep=off" and the USB CDC node vanished, i.e. a
+  // panic inside esp_wifi_set_ps() before the interface was ever started.
+  // Modem sleep only costs latency on the control channel, which serial already
+  // covers, so it is not worth a crash.
 
   for (uint8_t i = 0; i < WIFI_NPWD; i++) {
     g_wifi_idx = i;
-    emitf("[WIFI] try %u/%u pw=\"%s\"", (unsigned)(i + 1), WIFI_NPWD, WIFI_PWDS[i]);
+    emitf("[WIFI] try %u/%u pw=\"%s\" heap=%u", (unsigned)(i + 1), WIFI_NPWD,
+          WIFI_PWDS[i], (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     WiFi.begin(WIFI_SSID, WIFI_PWDS[i]);
+    emit("[WIFI] begin returned");
 
     unsigned long t0 = millis();
     while (millis() - t0 < WIFI_TRY_MS) {
