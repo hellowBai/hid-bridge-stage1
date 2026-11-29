@@ -302,6 +302,43 @@ static void testBle() {
   record(true, "T7_BLE", "name=HID-Bridge-Test devices=2 init=ok");
 }
 
+// ------------------------------------------------------- T8 GATT db ---------
+// A BLE link plus encryption says nothing about the GATT database. If the HID
+// services never reached the stack, the peripheral is still connectable and
+// bondable but announces no services at all: the host pairs, discovers nothing,
+// and never creates an input device. Handle 0 means "not in the database".
+
+static void testGatt() {
+  NimBLEServer *s = NimBLEDevice::getServer();
+  if (!s) { record(false, "T8_GATT", "server=null"); return; }
+
+  NimBLEService *hid = s->getServiceByUUID(NimBLEUUID((uint16_t)0x1812));
+  NimBLEService *dis = s->getServiceByUUID(NimBLEUUID((uint16_t)0x180A));
+  NimBLEService *bat = s->getServiceByUUID(NimBLEUUID((uint16_t)0x180F));
+  if (!hid) { record(false, "T8_GATT", "hid_service=missing"); return; }
+
+  char detail[240];
+  int  n = snprintf(detail, sizeof(detail), "hid_h=%u dis_h=%u bat_h=%u chrs=%u",
+                    (unsigned)hid->getHandle(),
+                    dis ? (unsigned)dis->getHandle() : 0u,
+                    bat ? (unsigned)bat->getHandle() : 0u,
+                    (unsigned)hid->getCharacteristics().size());
+
+  static const struct { uint16_t uuid; const char *name; NimBLEService *svc; } want[] = {
+    {0x2A4A, "hidinfo",   hid}, {0x2A4B, "reportmap", hid},
+    {0x2A4C, "hidctrl",   hid}, {0x2A4E, "protmode",  hid},
+    {0x2A4D, "report",    hid}, {0x2A50, "pnp",       dis},
+  };
+  for (size_t i = 0; i < sizeof(want) / sizeof(want[0]) && n < (int)sizeof(detail) - 24; i++) {
+    NimBLECharacteristic *c = want[i].svc ? want[i].svc->getCharacteristic(NimBLEUUID(want[i].uuid)) : nullptr;
+    n += snprintf(detail + n, sizeof(detail) - n, " %s=%u", want[i].name,
+                  c ? (unsigned)c->getHandle() : 0u);
+  }
+
+  bool ok = hid->getHandle() != 0;
+  record(ok, "T8_GATT", detail);
+}
+
 // ------------------------------------------------------- T7b adv diag --------
 // macOS lists the board under "Nearby Devices" but offers no Connect button.
 // Two things decide that: the own address type (random => a new MAC every boot
@@ -515,6 +552,7 @@ void setup() {
   STEP(testPartitions);
   STEP(testBle);
   STEP(diagAdv);
+  STEP(testGatt);
 
 #undef STEP
 
