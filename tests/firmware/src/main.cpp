@@ -675,6 +675,7 @@ static const uint32_t WIFI_TRY_MS = 12000;
 static int           g_wifi_idx     = -1;    // -1 = never started
 static bool          g_wifi_up      = false;
 static bool          g_wifi_dead    = false; // gave up / explicitly disabled
+static bool          g_wifi_running = false; // bring-up task in flight
 static unsigned long g_wifi_t0      = 0;
 static bool          g_http_started = false;
 static WebServer     g_http(80);
@@ -725,54 +726,64 @@ static void httpRoutes() {
   emit("[WIFI] http rpc listening on :80 (/state /type /autotype /report)\r\n");
 }
 
-static void wifiKick() {
+// WiFi bring-up runs in its own task.
+//
+// The first attempt called WiFi.mode() straight from loop() and panicked the
+// chip: the Arduino loop task carries an 8 KB stack and esp_wifi_init walks far
+// deeper than that. Every step is announced *before* it runs, so if it dies
+// again the last line on the wire names the guilty call instead of leaving a
+// bare "RESET 4 PANIC".
+static void wifiTask(void *) {
+  emit("[WIFI] step 1: mode=STA");
   WiFi.mode(WIFI_STA);
-  // Keep the radio awake: modem sleep turns every small HTTP call into a
-  // multi-hundred-ms stall, and this link only carries control traffic.
+  emit("[WIFI] step 1: ok");
+
+  emit("[WIFI] step 2: sleep=off");
   WiFi.setSleep(false);
-  g_wifi_dead = false;
-  g_wifi_up   = false;
-  g_wifi_idx  = 0;
-  emitf("[WIFI] ssid=\"%s\" try 1/%u pw=\"%s\"", WIFI_SSID, WIFI_NPWD, WIFI_PWDS[0]);
-  WiFi.begin(WIFI_SSID, WIFI_PWDS[0]);
-  g_wifi_t0 = millis();
+  emit("[WIFI] step 2: ok");
+
+  for (uint8_t i = 0; i < WIFI_NPWD; i++) {
+    g_wifi_idx = i;
+    emitf("[WIFI] try %u/%u pw=\"%s\"", (unsigned)(i + 1), WIFI_NPWD, WIFI_PWDS[i]);
+    WiFi.begin(WIFI_SSID, WIFI_PWDS[i]);
+
+    unsigned long t0 = millis();
+    while (millis() - t0 < WIFI_TRY_MS) {
+      if (WiFi.status() == WL_CONNECTED) {
+        g_wifi_up = true;
+        emitf("[WIFI] CONNECTED pw=\"%s\" ip=%s rssi=%d ch=%d",
+              WIFI_PWDS[i], WiFi.localIP().toString().c_str(),
+              WiFi.RSSI(), WiFi.channel());
+        if (!g_http_started) httpRoutes();
+        g_wifi_running = false;
+        vTaskDelete(nullptr);
+        return;
+      }
+      vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    emitf("[WIFI] pw=\"%s\" timed out", WIFI_PWDS[i]);
+    WiFi.disconnect(true);
+    vTaskDelay(pdMS_TO_TICKS(400));
+  }
+
+  g_wifi_dead    = true;
+  g_wifi_running = false;
+  emitf("[WIFI] FAILED all %u passwords for ssid=\"%s\"", WIFI_NPWD, WIFI_SSID);
+  vTaskDelete(nullptr);
+}
+
+static void wifiKick() {
+  if (g_wifi_running) { emit("[CMD] wifi already starting"); return; }
+  g_wifi_running = true;
+  g_wifi_dead    = false;
+  g_wifi_up      = false;
+  g_wifi_idx     = 0;
+  // 12 KB: esp_wifi_init + lwIP DHCP does not fit in the default 8 KB.
+  xTaskCreate(wifiTask, "wifi", 12288, nullptr, 1, nullptr);
 }
 
 static void wifiPoll() {
-  if (g_wifi_dead || g_wifi_idx < 0) return;
-
-  if (WiFi.status() == WL_CONNECTED) {
-    if (!g_wifi_up) {
-      g_wifi_up = true;
-      emitf("[WIFI] CONNECTED ssid=\"%s\" pw=\"%s\" ip=%s rssi=%d ch=%d",
-            WIFI_SSID, WIFI_PWDS[g_wifi_idx],
-            WiFi.localIP().toString().c_str(), WiFi.RSSI(), WiFi.channel());
-      if (!g_http_started) httpRoutes();
-    }
-    if (g_http_started) g_http.handleClient();
-    return;
-  }
-
-  if (g_wifi_up) {                       // link dropped after being up
-    g_wifi_up = false;
-    emit("[WIFI] link lost, will retry");
-    g_wifi_t0 = millis();
-    return;
-  }
-
-  if (millis() - g_wifi_t0 < WIFI_TRY_MS) return;
-
-  g_wifi_idx++;
-  if (g_wifi_idx >= (int)WIFI_NPWD) {
-    g_wifi_dead = true;
-    emitf("[WIFI] FAILED all %u passwords for ssid=\"%s\"", WIFI_NPWD, WIFI_SSID);
-    return;
-  }
-  emitf("[WIFI] try %d/%u pw=\"%s\"", g_wifi_idx + 1, WIFI_NPWD, WIFI_PWDS[g_wifi_idx]);
-  WiFi.disconnect(true);
-  delay(200);
-  WiFi.begin(WIFI_SSID, WIFI_PWDS[g_wifi_idx]);
-  g_wifi_t0 = millis();
+  if (g_http_started && g_wifi_up) g_http.handleClient();
 }
 
 // ---------------------------------------------------------------- report -----
@@ -922,8 +933,9 @@ void loop() {
       wifiKick();
     } else if (c == 'W') {
       emit("[CMD] wifi off\r\n");
-      g_wifi_dead = true;
-      g_wifi_up   = false;
+      g_wifi_dead    = true;
+      g_wifi_running = false;
+      g_wifi_up      = false;
       WiFi.disconnect(true);
       WiFi.mode(WIFI_OFF);
     }
