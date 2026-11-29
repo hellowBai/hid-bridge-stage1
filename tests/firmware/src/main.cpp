@@ -321,7 +321,7 @@ static void dumpAdvField(const char *tag, const std::vector<uint8_t> &p) {
 // Taps every BLE GAP event so a failed connect leaves a reason code on the wire
 // instead of just a silent spinner in the host UI.
 
-static void gapLog(ble_gap_event *ev, void *arg) {
+static int gapLog(ble_gap_event *ev, void *arg) {
   switch (ev->type) {
     case BLE_GAP_EVENT_CONNECT:
       emitf("[GAP] CONNECT status=%d", ev->connect.status);
@@ -333,8 +333,8 @@ static void gapLog(ble_gap_event *ev, void *arg) {
       emit("[GAP] ADV_COMPLETE\r\n");
       break;
     case BLE_GAP_EVENT_CONN_UPDATE:
-      emitf("[GAP] CONN_UPDATE status=%d itvl_min=%u", ev->conn_update.status,
-            ev->conn_update.conn_params.itvl_min);
+      // this NimBLE build carries only status + conn_handle in the event
+      emitf("[GAP] CONN_UPDATE status=%d", ev->conn_update.status);
       break;
     case BLE_GAP_EVENT_ENC_CHANGE:
       emitf("[GAP] ENC_CHANGE status=%d", ev->enc_change.status);
@@ -355,6 +355,7 @@ static void gapLog(ble_gap_event *ev, void *arg) {
       emitf("[GAP] type=%d", (int)ev->type);
       break;
   }
+  return 0;
 }
 
 static void diagAdv() {
