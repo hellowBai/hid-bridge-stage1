@@ -315,6 +315,17 @@ void BleCompositeHID::taskServer(void *pvParameter)
     // Call onStarted on derived class instances
     BleCompositeHIDInstance->onStarted(pServer);
 
+    // [HID-Bridge patch] Register the HID services with the GATT stack.
+    //
+    // NimBLEServer::start() - reached from NimBLEAdvertising::start() - only
+    // registers services that were started beforehand and silently skips the
+    // rest ("Service XX is not started"). Nothing in this library ever called
+    // startServices(), so the peripheral happily advertised the HID UUID and
+    // accepted a bonded connection while its GATT database stayed empty. The
+    // host then finds no HID service, never creates an input device, and the
+    // reports go nowhere - symptom: "paired, connected, but nothing types".
+    BleCompositeHIDInstance->_hid->startServices();
+
     // Start BLE advertisement
     NimBLEAdvertising *pAdvertising = pServer->getAdvertising();
     // [HID-Bridge patch] Fast advertising: 20 ms (0x20 * 0.625 ms).
