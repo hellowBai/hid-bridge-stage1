@@ -1,0 +1,288 @@
+# HID-Bridge 板子使用手册
+
+ESP32-S3-N16R8 做的一块 **WiFi / 串口 → 蓝牙 HID 桥**板：主机通过串口或 HTTP 下指令，
+板子用 BLE HID（键盘 + 鼠标）把输入打进对面电脑。
+
+本文件是「从零到能打字」的完整操作说明，包含烧录、工具、指令表和踩过的坑。
+所有命令都在项目根目录 `/Users/allen/Documents/project/鼠标模拟` 下执行。
+
+---
+
+## 0. 现状（2026-11-30）
+
+| 能力 | 状态 |
+|---|---|
+| BLE HID 键盘（打字） | ✅ 已实测，Windows 上 `t` 命令成功打出 `aaaa` |
+| BLE HID 鼠标（移动/点击） | ✅ 描述符已包含，开机演示会画方块并点击一次 |
+| 串口控制通道 | ✅ `r i n s t T w W` |
+| WiFi + HTTP RPC | ⚠️ 代码就绪，板子在 `w` 命令下曾 panic，已改为独立任务，待验证 |
+| macOS 系统级配对 | ⚠️ 系统能识别为 Keyboard，但配对入口受限于 macOS UI，用手机/Windows 更省事 |
+
+---
+
+## 1. 硬件
+
+- 板子：**ESP32-S3-WROOM-1 N16R8**（16 MB Flash + 8 MB OPI PSRAM）
+- 连接：USB-C 直连 Mac，串口 115200 8N1
+- 串口节点：`/dev/cu.usbmodem*`（出现 `/dev/cu.usbmodemXXXX` 即识别成功）
+
+```bash
+ls /dev/cu.usbmodem*        # 有输出 = 板子在线
+```
+
+> 若一个都没有：换线（很多线只有电没有数据）、换口、或按住 BOOT 再点 RST 进下载模式。
+
+---
+
+## 2. 快速开始（三步）
+
+```bash
+# 1) 云编译（改动代码后；没改代码可跳过）
+python3 测试/tools/ci_build.py --retry 3 --interval 900 --msg "说明这次改了什么"
+
+# 2) 烧录（只写 app 分区，保留配对信息）
+python3 测试/tools/flash_now.py --env boardtest --read 20
+
+# 3) 让板子打一次字（对端开着记事本/输入框）
+python3 测试/tools/serial_cmd.py t --read 5
+```
+
+---
+
+## 3. 烧录固件
+
+### 3.1 为什么必须云编译
+
+本机没有装 PlatformIO 工具链（`pio` 不可用），编译跑在 GitHub Actions 上：
+
+- 仓库：`hellowBai/hid-bridge-stage1`（私有）
+- 工作流：`.github/workflows/test-build.yml`
+- 本地镜像：`中间产物/cloud-build-repo/`（脚本会自动 `rsync` + commit + push）
+
+`测试/tools/ci_build.py` 做的事：
+
+1. 把本地 `测试/firmware/`、`lib/`、`boards/` 同步进仓库
+2. `git add -A tests .github lib boards` → commit → push
+3. 显式发 `workflow_dispatch`（保证「没改文件也想重编」也能触发）
+4. 轮询运行状态，成功后下载 artifact 到 `测试/build/`
+5. **失败自动抓日志尾部打印，等 `--interval` 秒重试，最多 `--retry` 次**
+
+```bash
+python3 测试/tools/ci_build.py                          # 默认重试 4 次、间隔 900s
+python3 测试/tools/ci_build.py --retry 3 --interval 900 --msg "fix: xxx"
+```
+
+产物（`测试/build/`）：
+
+| 文件 | 用途 |
+|---|---|
+| `merged.bin` | 整片镜像，从 `0x0` 写（**会擦 NVS**） |
+| `firmware.bin` | 仅 app，写 `0x10000`（**推荐**） |
+| `bootloader.bin` | 写 `0x0` |
+| `partitions.bin` | 写 `0x8000` |
+
+### 3.2 烧录
+
+```bash
+python3 测试/tools/flash_now.py --env boardtest --read 20   # 默认只写 app
+python3 测试/tools/flash_now.py --env boardtest --full      # 整片（慎用，见下）
+python3 测试/tools/flash_now.py --list                      # 看有哪些镜像
+```
+
+其他参数：`--bin PATH` 指定镜像、`--baud N` 波特率（默认 460800）、`--read 0` 不读串口。
+
+**为什么默认只写 app**：`merged.bin` 从 `0x0` 开始写，会覆盖 `nvs`(0x9000) 和 `otadata`(0xE000)。
+NVS 里存着 **BLE 配对密钥**和**地址盐值**，整片烧一次就等于单方面解绑，
+主机下次连接必然报 `Peer removed pairing information`。实测：只写 app，烧完 `addr_salt` 保持不变。
+
+### 3.3 手动烧录（脚本坏了时的兜底）
+
+```bash
+# 先装工具（一次性）
+python3 -m pip install esptool pyserial
+
+# 只写 app
+esptool --chip esp32s3 -p /dev/cu.usbmodem* -b 460800 \
+        --before default-reset --after watchdog-reset \
+        write-flash --flash-size 16MB 0x10000 测试/build/firmware.bin
+
+# 整片
+esptool --chip esp32s3 -p /dev/cu.usbmodem* -b 460800 \
+        --before default-reset --after watchdog-reset \
+        write-flash --flash-size 16MB 0x0 测试/build/merged.bin
+```
+
+> 必须用 `--after watchdog-reset`，`hard-reset` 在这块板上不起作用：
+> RTS 脉冲不会真正重启，芯片会停在 stub 里，表现为「有串口但一声不响」。
+
+### 3.4 卡在 ROM 下载模式怎么办
+
+`esptool` 打印 `Wrong boot mode detected` 或一直 `connecting...`：
+
+1. 按住 **BOOT**，点一下 **RST**，松开 BOOT，再跑烧录命令
+2. 仍然不行就拔插 USB 再来
+
+**不要**在运行时手工拉 DTR/RTS 做「软复位」——这个板的 DTR→IO0、RTS→EN 接线方式
+会让芯片落进下载模式并卡住。复位请用固件的 `r` 命令。
+
+---
+
+## 4. 串口命令（控制通道）
+
+```bash
+python3 测试/tools/serial_cmd.py <命令> --read <秒数>
+```
+
+| 命令 | 作用 | 典型用途 |
+|---|---|---|
+| `r` | 重启板子 | 需要真实上电流程时（地址稳定性测试） |
+| `i` | 立刻打印一份状态报告 | 查地址 / 连接数 / 自检结果 |
+| `n` | 地址盐值 +1 并重启 | 变成「新设备」，强制主机重新发现 GATT |
+| `s` | 地址盐值归零并重启 | 回到已配对的那个身份 |
+| `t` | 打一次 `aaaa` + 回车 | **验证链路是否真的能输入** |
+| `T` | 切换持续打字（1 行/秒） | 肉眼观察，不用反复发命令 |
+| `w` | 启动 WiFi（依次试密码） | 打开 HTTP RPC |
+| `W` | 关闭 WiFi | 停止 RPC，把射频让给 BLE |
+
+示例：
+
+```bash
+python3 测试/tools/serial_cmd.py i --read 5    # 看当前状态
+python3 测试/tools/serial_cmd.py t --read 5    # 打一次字
+python3 测试/tools/serial_cmd.py n --read 3    # 换身份
+```
+
+返回里关键字段：
+
+```
+[T10_ADDR] PASS own=ce:68:c7:83:9f:ed       BLE 地址（主机看到的就是这个）
+[GAPT] total=29 conn=2 disc=1 enc=2 st=0     累计连接/断开/加密成功次数，st=SMP 失败码
+[ADVS] adv=0 conns=1                         是否在广播 / 当前连接数
+[HID]  state=DONE                             WAITING→SENT→DONE
+###TEST_END static=10/10                      开机自检通过数
+```
+
+---
+
+## 5. 输入数据（两种方式）
+
+### 5.1 串口（默认，最可靠）
+
+见上一节 `t` / `T`。串口只传控制字符，**真正的输入走蓝牙 HID**，所以对面电脑看到的是
+一个标准键盘，不需要装任何驱动。
+
+### 5.2 WiFi + HTTP RPC
+
+固件内置 AP 配置（大小写逐个试，因为 WPA2 密码区分大小写）：
+
+```cpp
+static const char    *WIFI_SSID   = "Kaltsit";
+static const char    *WIFI_PWDS[] = {"knights", "knight", "Knight", "Knights"};
+```
+
+```bash
+python3 测试/tools/serial_cmd.py w --read 25
+# 日志里出现 [WIFI] CONNECTED pw="..." ip=192.168.x.x rssi=... ch=... 即成功
+```
+
+拿到 IP 后（**先在电脑上连同一个 WiFi**）：
+
+| 接口 | 方法 | 行为 | 返回 |
+|---|---|---|---|
+| `GET /state` | GET | 状态快照 | JSON：`fw/up_ms/hid/connected/ble_addr/salt/ip/rssi/ch` |
+| `GET /type` | GET | 打一次 `aaaa\r` | `typed aaaa` / `409 no host connected` |
+| `GET /autotype` | GET | 切换持续打字 | `autotype ON/OFF` |
+| `GET /report` | GET | 把状态报告打到串口 | `report printed to serial` |
+
+```bash
+IP=192.168.1.23          # 换成日志里的实际地址
+
+curl -s http://$IP/state
+curl -s http://$IP/type
+curl -s http://$IP/autotype
+```
+
+这就是「WiFi 写入 → 蓝牙输出」的桥：任何能发 HTTP 的程序（脚本、手机、另一台电脑）
+都能变成这个键盘的输入源。
+
+> WiFi 和 BLE 共用一颗 2.4 GHz 射频。WiFi 起来后务必复测 `t`，确认 HID 仍然可用
+> （吞吐和延迟会有变化）。串口始终是兜底通道。
+
+---
+
+## 6. 开机自检（T1–T10）
+
+上电自动跑，结果打印在串口，末尾一行 `###TEST_END static=N/10`。
+
+| 用例 | 检查内容 |
+|---|---|
+| `T1_CHIP` | 芯片型号/核数/主频/SDK/堆 |
+| `T2_FLASH` | Flash 容量 ≥ 16 MB |
+| `T3_FLASH_UPPER` | 测试分区 `testbd` 可读可擦 |
+| `T4_PSRAM` | PSRAM 容量 + 全片读写校验（含 CRC 和 walking 测试） |
+| `T5_HEAP` | 内部 RAM / PSRAM 空闲量 |
+| `T6_PART` | 分区表 app 项与 magic |
+| `T7_BLE` | BLE 协议栈初始化、设备名 |
+| `T8_GATT` | `0x1812/0x180A/0x180F` 服务句柄、6 个特征句柄、`0x2908`、Notify、report map 长度 |
+| `T9_ADV` | 广播包含 Flags/Appearance/UUID16 0x1812/完整名称 |
+| `T10_ADDR` | 广播地址 == efuse MAC ^ salt \| 0xC0，随机静态位合法 |
+
+T8 失败通常意味着 **GATT 表根本没建立**（服务句柄为 0），这时主机永远看不到 HID 服务。
+
+---
+
+## 7. 工具清单（`测试/tools/`）
+
+| 文件 | 作用 |
+|---|---|
+| `ci_build.py` | 云编译 + 失败重试 + 下载产物 |
+| `flash_now.py` | 烧录（默认只写 app）+ 回读串口 |
+| `serial_cmd.py` | 发单字符命令，不碰 DTR/RTS |
+| `check_addr_stable.py` | 连续重启比对 BLE 地址是否稳定 |
+| `check_host_link.py` | 用 `system_profiler` 判断系统侧是否真的连上 |
+| `enter_rom.py` | 强制进入 ROM 下载模式（救砖用） |
+| `scan_adv.py` | CoreBluetooth 扫广播（受 TCC 限制，一般不用） |
+| `publish_and_build.py` | 老版发布/编译脚本（已被 `ci_build.py` 取代） |
+| `HIDProbe.app` / `HIDProbe.swift` | macOS 主机侧探针：连上后断言 0x1812、读 report map、订阅 0x2A4D |
+| `BTPair.app` / `btpair.swift` | IOBluetooth 配对/列已配对设备（纯 BLE 设备不适用，仅供诊断） |
+| `HIDClicker.app` / `HIDClicker.swift` | 合成鼠标/键盘事件，驱动系统设置 UI（需辅助功能授权） |
+
+macOS 专用工具的两个硬约束（踩过）：
+
+- 访问蓝牙的进程必须是**打包成 .app** 的，命令行裸进程会被系统 `SIGKILL`（rc=134）
+- `swiftc` 必须带 `-target arm64-apple-macosx13.0`，否则 minos 版本高于本机会拒绝启动
+
+---
+
+## 8. 故障排查
+
+| 现象 | 根因 | 处理 |
+|---|---|---|
+| 主机报 `Peer removed pairing information` | 烧了 `merged.bin` 擦了 NVS，主机还留着旧密钥 | 主机删掉设备；以后只用 `flash_now.py` 默认（app-only） |
+| 已连接但打不出字 | 1) 演示已跑完没人看到 2) 链路未加密 3) 主机没建 HID 设备 | 发 `t` 复测；看 `[GAPT] enc=`；看 `[HID] state=` |
+| `enc=0` 一直是明文 | 外设没主动请求加密 | 库已在 `onConnect` 调 `NimBLEDevice::startSecurity()`，若仍 0 查 SMP 失败码 `st=` |
+| 蓝牙面板没有「连接」按钮 | appearance 是 `0x03C0`（通用 HID），或 GATT 表为空 | appearance 改 `0x03C1`；确认 `T8_GATT` 句柄非 0 |
+| 改了服务但主机看不到新服务 | macOS 按**地址**缓存 GATT 表 | 发 `n` 换地址，让它当新设备重新发现 |
+| `RESET 4 PANIC` | WiFi 在 8 KB 的 loop 任务里初始化，栈溢出 | 已改为独立 12 KB 任务；看最后一行 `[WIFI] step N` 定位 |
+| 烧录时卡 `connecting...` | 芯片在 ROM/下载模式 | 按住 BOOT 点 RST 后重试；或拔插 USB |
+| 设置面板点了没反应 | 设置窗口被别的窗口盖住，点击落到别处 | 先 `open -a "System Settings"` 置前再点 |
+
+---
+
+## 9. 已知限制
+
+- macOS 的系统级配对入口只在系统设置 UI 里，CoreBluetooth 没有配对 API；
+  自动化验证请用 `HIDProbe.app`（CB 客户端视角）或直接换 Windows/手机测。
+- IOBluetooth（`BTPair.app`）走 BR/EDR，对纯 BLE 设备无效（`kIOReturnTimeout`）。
+- 固件演示（画方块 + `TEST OK`）在**每次连接**时跑一次，跑完不会重跑；
+  验证输入请用 `t` 命令，别等演示。
+
+---
+
+## 10. 改动固件时要注意
+
+1. `lib/CompositeHID/` 和 `lib/NimBLE-Arduino/` 是 vendored 库，改动要和上游 PR 对齐
+   （已发现上游缺 `startServices()`、断开不重广播、不主动请求加密）。
+2. 改完必须 `ci_build.py` 触发编译——本地没有工具链。
+3. 新增服务/特征后，老设备需要用 `n` 换地址才会被重新发现。
+4. 烧录一律 app-only，除非明确要重刷分区表。
