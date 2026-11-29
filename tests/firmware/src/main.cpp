@@ -336,19 +336,25 @@ static void testGatt() {
   }
 
   // Report characteristics must carry a Report Reference descriptor (0x2908)
-  // and a CCCD (0x2902). Without 0x2908 the host cannot map a report to an ID
-  // in the report map; without 0x2902 it cannot subscribe, so notifications
-  // never leave the board even though everything else looks fine.
+  // so the host can map a report to an ID in the report map, and must be
+  // notifiable so the host can subscribe. The CCCD (0x2902) is added by the
+  // NimBLE C stack when BLE_GATT_CHR_F_NOTIFY is set, so it is not exposed as a
+  // NimBLEDescriptor here - assert the NOTIFY property instead, and assert the
+  // report map actually carries bytes (an empty map means the host has nothing
+  // to parse and will not create an input device).
   NimBLECharacteristic *rep = hid->getCharacteristic(NimBLEUUID((uint16_t)0x2A4D));
-  NimBLEDescriptor *ref = rep ? rep->getDescriptorByUUID(NimBLEUUID((uint16_t)0x2908)) : nullptr;
-  NimBLEDescriptor *ccd = rep ? rep->getDescriptorByUUID(NimBLEUUID((uint16_t)0x2902)) : nullptr;
-  if (n < (int)sizeof(detail) - 24) {
-    n += snprintf(detail + n, sizeof(detail) - n, " ref2908=%u cccd2902=%u",
-                  ref ? (unsigned)ref->getHandle() : 0u,
-                  ccd ? (unsigned)ccd->getHandle() : 0u);
+  NimBLEDescriptor     *ref = rep ? rep->getDescriptorByUUID(NimBLEUUID((uint16_t)0x2908)) : nullptr;
+  bool     notifyOn         = rep && (rep->getProperties() & NIMBLE_PROPERTY::NOTIFY);
+  NimBLECharacteristic *rmap = hid->getCharacteristic(NimBLEUUID((uint16_t)0x2A4B));
+  unsigned rmapLen           = rmap ? (unsigned)rmap->getValue().size() : 0u;
+
+  if (n < (int)sizeof(detail) - 32) {
+    n += snprintf(detail + n, sizeof(detail) - n, " ref2908=%u notify=%d rmap_len=%u",
+                  ref ? (unsigned)ref->getHandle() : 0u, (int)notifyOn, rmapLen);
   }
 
-  bool ok = hid->getHandle() != 0 && ref != nullptr && ref->getHandle() != 0;
+  bool ok = hid->getHandle() != 0 && ref != nullptr && ref->getHandle() != 0 &&
+            notifyOn && rmapLen > 0;
   record(ok, "T8_GATT", detail);
 }
 
