@@ -297,7 +297,14 @@ static void testBle() {
 
   g_hid.addDevice(g_kb);
   g_hid.addDevice(g_ms);
-  g_hid.begin();
+  // The library defaults to GENERIC_HID (0x03C0), which no host classifies as an
+  // input device. macOS then lists it under Nearby Devices with a generic
+  // Bluetooth glyph and *no* Connect button, because there is no profile to
+  // attach. HID_KEYBOARD (0x03C1) is what T-vK/ESP32-BLE-Keyboard uses and is
+  // known to pair from macOS System Settings.
+  BLEHostConfiguration hidCfg;
+  hidCfg.setHidType(HID_KEYBOARD);
+  g_hid.begin(hidCfg);
 
   record(true, "T7_BLE", "name=HID-Bridge-Test devices=2 init=ok");
 }
@@ -395,7 +402,11 @@ static void testAdvPayload() {
   }
 
   const uint8_t flags         = 0x06;                 // General Disc | BR/EDR not supported
-  const uint8_t appearance[2] = {0xC0, 0x03};         // 0x03C0 GENERIC_HID
+  // 0x03C1 HID_KEYBOARD, little-endian on the air. macOS only offers a Connect
+  // button for devices it can classify; 0x03C0 (GENERIC_HID, this library's
+  // default) leaves it as an unclassified BLE peripheral with no profile to
+  // attach, which is exactly "visible in Nearby Devices, no button".
+  const uint8_t appearance[2] = {0xC1, 0x03};
   const uint8_t hidSvc[2]     = {0x12, 0x18};         // 0x1812 HID
   const char   *name          = "HID-Bridge-Test";
 
