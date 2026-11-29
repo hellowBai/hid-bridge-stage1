@@ -792,6 +792,36 @@ static void wifiKick() {
   xTaskCreate(wifiTask, "wifi", 12288, nullptr, 1, nullptr);
 }
 
+// Scan for visible APs.
+//
+// "All four passwords timed out" has two very different causes — the AP is not
+// in range, or the password is wrong — and the board gave no way to tell them
+// apart. A scan answers it from the device's own radio, so the operator never
+// has to walk over with a phone.
+//
+// Runs in its own task for the same reason WiFi bring-up does: scanNetworks()
+// blocks for seconds and the loop task only has 8 KB of stack.
+static void scanTask(void *) {
+  WiFi.mode(WIFI_STA);
+  emit("[WIFI] scan start");
+  int n = WiFi.scanNetworks(false, true);
+  emitf("[WIFI] scan found=%d", n);
+  for (int i = 0; i < n; i++) {
+    bool want = WiFi.SSID(i).indexOf("altsit") >= 0;
+    emitf("  [%2d] %-24s rssi=%4d ch=%2d %s%s", i, WiFi.SSID(i).c_str(),
+          WiFi.RSSI(i), WiFi.channel(i),
+          WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "open" : "enc",
+          want ? "   <== target" : "");
+  }
+  WiFi.scanDelete();
+  emit("[WIFI] scan done");
+  vTaskDelete(nullptr);
+}
+
+static void wifiScanKick() {
+  xTaskCreate(scanTask, "scan", 8192, nullptr, 1, nullptr);
+}
+
 static void wifiPoll() {
   if (g_http_started && g_wifi_up) g_http.handleClient();
 }
@@ -888,6 +918,9 @@ void loop() {
   //   s = reset the address salt to 0 and reboot (back to the bonded identity)
   //   t = type "aaaa\r" once, now (only when a host is connected)
   //   T = toggle continuous typing, 1 line/s
+  //   w = start WiFi (walks the password candidates)
+  //   W = stop WiFi
+  //   l = scan and list visible APs (is the target SSID even in range?)
   while (Serial.available() > 0) {
     int c = Serial.read();
     if (c == 'r') {
@@ -941,6 +974,9 @@ void loop() {
     } else if (c == 'w') {
       emit("[CMD] wifi connect requested\r\n");
       wifiKick();
+    } else if (c == 'l') {
+      emit("[CMD] wifi scan requested\r\n");
+      wifiScanKick();
     } else if (c == 'W') {
       emit("[CMD] wifi off\r\n");
       g_wifi_dead    = true;
