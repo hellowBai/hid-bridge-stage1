@@ -1,6 +1,7 @@
 #include "BleConnectionStatus.h"
 #include "BLEHostConfiguration.h"
 #include <NimBLEAdvertising.h>   // [HID-Bridge patch] needed to restart advertising
+#include <NimBLEDevice.h>        // [HID-Bridge patch] NimBLEDevice::startSecurity()
 
 BleConnectionStatus::BleConnectionStatus(void) : _configuration(nullptr)
 {
