@@ -632,6 +632,25 @@ static void hidDemoStep() {
   g_next_at = millis() + HID_DEMO_STEP_MS;
 }
 
+// Manual typing, driven from the host over the serial command channel.
+//
+// Typing must NOT be baked into loop(): a firmware that starts hammering keys
+// on its own is untestable (you cannot tell "the host received it" from "the
+// board kept going") and it makes every capture noisy. The host asks, the
+// board types — one request, one action, same shape as `i` or `n`.
+static bool          g_autotype    = false;
+static unsigned long g_autotype_at = 0;
+
+static void typeAaaa() {
+  static const uint8_t seq[] = {KEY_A, KEY_A, KEY_A, KEY_A, KEY_ENTER};
+  for (uint8_t kc : seq) {
+    g_kb->keyPress(kc);   g_kb->sendKeyReport();
+    delay(15);
+    g_kb->keyRelease(kc); g_kb->sendKeyReport();
+    delay(20);
+  }
+}
+
 // ---------------------------------------------------------------- report -----
 
 static void emitReport() {
@@ -716,6 +735,10 @@ void loop() {
   // is exactly how a "reset the board" helper ends up bricking the session.
   //   r = reboot (address-stability test needs several real boots)
   //   i = print a status report now
+  //   n = bump the address salt and reboot (become a new device)
+  //   s = reset the address salt to 0 and reboot (back to the bonded identity)
+  //   t = type "aaaa\r" once, now (only when a host is connected)
+  //   T = toggle continuous typing, 1 line/s
   while (Serial.available() > 0) {
     int c = Serial.read();
     if (c == 'r') {
@@ -751,6 +774,21 @@ void loop() {
       emit("[CMD] salt=0 (factory address), rebooting\r\n");
       delay(150);
       esp_restart();
+    } else if (c == 't') {
+      // One typing burst, on demand. The host asserts on this: send `t`,
+      // expect the bytes to land in a text field on the other side.
+      if (!g_hid.isConnected()) {
+        emit("[CMD] type ignored: no host connected\r\n");
+      } else {
+        typeAaaa();
+        emit("[CMD] typed \"aaaa\\r\" once\r\n");
+      }
+    } else if (c == 'T') {
+      // Toggle continuous typing (1 line/s) so a human can watch a text field
+      // without the operator having to resend the command.
+      g_autotype = !g_autotype;
+      g_autotype_at = millis();
+      emitf("[CMD] autotype %s\r\n", g_autotype ? "ON" : "OFF");
     }
   }
 
@@ -769,6 +807,17 @@ void loop() {
   if (conn && g_hid_state[0] != 'D') {
     g_hid_state = "SENT";
     if (millis() >= g_next_at) hidDemoStep();
+  }
+
+  // Continuous typing, only while the host asked for it AND a host is attached.
+  if (g_autotype) {
+    if (!conn) {
+      g_autotype = false;
+      emit("[CMD] autotype stopped: link dropped\r\n");
+    } else if ((long)(millis() - g_autotype_at) >= 0) {
+      typeAaaa();
+      g_autotype_at = millis() + 1000;
+    }
   }
 
   if (millis() - g_last_report >= REPORT_PERIOD_MS) {
