@@ -10,6 +10,10 @@
 #include "BleConnectionStatus.h"
 #include "ArduinoDefines.h"
 
+// Defined by the application: XORed into the BLE address before the
+// random-static bits are forced on. 0 keeps the plain efuse-derived address.
+extern uint8_t hidBridgeAddrSalt;
+
 #include <sstream>
 #include <iostream>
 #include <iomanip>
@@ -208,6 +212,11 @@ void BleCompositeHID::taskServer(void *pvParameter)
     {
         uint8_t mac[6] = {0};
         esp_read_mac(mac, ESP_MAC_BT);
+        // Identity salt, supplied by the application. Hosts cache the GATT
+        // database per device address, so a firmware fix that adds services is
+        // invisible to a host that already cached the old (empty) table. Bumping
+        // the salt gives the board a fresh identity without touching hardware.
+        mac[0] ^= hidBridgeAddrSalt;
         mac[0] |= 0xC0;
         NimBLEDevice::setOwnAddr(NimBLEAddress(mac, BLE_ADDR_RANDOM));
         NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);  // must run AFTER setOwnAddr
