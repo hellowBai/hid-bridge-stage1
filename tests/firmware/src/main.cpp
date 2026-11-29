@@ -729,6 +729,18 @@ void loop() {
       emitf("[CMD] new identity salt=%u, rebooting\r\n", (unsigned)next);
       delay(150);
       esp_restart();
+    } else if (c == 's') {
+      // Back to the factory address (salt 0). A host keeps its bond keyed on
+      // the address, so once macOS has paired us as a Keyboard the way to test
+      // it again is to become that same keyboard, not a new device.
+      Preferences p;
+      if (p.begin("hidbr", false)) {
+        p.putUChar("salt", 0);
+        p.end();
+      }
+      emit("[CMD] salt=0 (factory address), rebooting\r\n");
+      delay(150);
+      esp_restart();
     }
   }
 
