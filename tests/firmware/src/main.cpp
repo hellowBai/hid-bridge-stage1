@@ -1276,20 +1276,19 @@ void setup() {
   testFlashUpper();
   emitReport();
 
-  // WiFi comes up on its own when NVS already holds a passphrase: leaving it
-  // behind a manual `w` means every reboot silently takes the HTTP control
-  // surface away, and "the network is down" is then indistinguishable from a
-  // crash. `w` still forces a retry, `W` still stops it.
+  // WiFi comes up on its own at every boot. Leaving it behind a manual `w` meant
+  // every reboot silently took the HTTP control surface away, and "the network
+  // is down" then looked identical to a crash — the single most reported
+  // symptom in this project.
   //
-  // The bring-up runs in its own task, so the boot log and the BLE link are
-  // unaffected while DHCP works; if no credentials are stored nothing is
-  // started and the board stays serial-only, as before.
-  if (g_pwd_ovr.length()) {
-    emitf("[WIFI] auto-start with stored creds ssid=\"%s\"", g_ssid_ovr.c_str());
-    wifiKick();
-  } else {
-    emit("[WIFI] no stored creds, serial only (send `w` or `p <ssid> <pwd>`)");
-  }
+  // Credentials come from NVS when present, otherwise the built-in candidate
+  // list is walked (wifiTask already prefers the stored one). `w` still forces a
+  // retry, `W` still stops it.
+  //
+  // Started only now, after the flash/PSRAM tests, because those hammer the same
+  // flash and radio path the WiFi stack needs.
+  emit("[WIFI] auto-start on boot (NVS creds first, then built-in candidates)");
+  wifiKick();
 }
 
 // ----------------------------------------------------------------- loop ------

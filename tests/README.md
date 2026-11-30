@@ -186,9 +186,19 @@ python3 测试/tools/serial_cmd.py "p Kaltsit arknights" --read 20
 # 凭据写进 NVS，掉电不丢，且不会出现在 git 里
 ```
 
+**开机自动连**，不用再发 `w`（`w` 仍可强制重试，`W` 停止）。日志：
+
+```
+[WIFI] auto-start on boot (NVS creds first, then built-in candidates)
+[WIFI] CONNECTED pw="arknights" ip=192.168.x.x rssi=-21 ch=1
+```
+
+接线/复位后约 40 秒才连上：固件先跑完 T1–T10 与上分区写测，WiFi 才开始抢射频。
+
+手动触发（凭据刚写入、或第一次开机时）：
+
 ```bash
 python3 测试/tools/serial_cmd.py w --read 25
-# 看到 [WIFI] CONNECTED pw="..." ip=192.168.x.x rssi=... ch=... 即成功
 ```
 
 看不到目标 AP 时先扫一遍：
@@ -212,6 +222,7 @@ python3 测试/tools/serial_cmd.py l --read 20
 | `GET /report` | 把状态报告打到串口 | `report printed to serial` |
 | `GET /ble` | BLE 可见性快照 | JSON：`name/addr/adv/wanted/connected/conns/enc_events/salt/hidden` |
 | `GET /adv?on=0\|1` | 停 / 启广播 = 隐藏 / 可被搜索 | `advertising OFF (hidden)` |
+| `GET /close` | 断开当前主机（换主机时用） | `closed 1 host link(s)` / `409 no host connected` |
 | `GET /ident?new=0\|1` | 换身份（salt+1 或归零）并重启 | `salt=3, rebooting` |
 
 `/adv?on=0` 会让设备从所有扫描器里消失，但**不影响已经建立的连接**（HID 照常能打字）；
@@ -310,6 +321,8 @@ macOS 专用工具的两个硬约束（踩过）：
 
 | 现象 | 根因 | 处理 |
 |---|---|---|
+| **另一台电脑/手机搜不到设备** | **板子已被某台主机连着**：BLE 外设同时只服务一台主机，连接期间按规范不广播。常见于 macOS 自动回连（`system_profiler` 里能看到 `HID-Bridge-Test … Connected`） | 先 `GET /close`（或页面「断开当前主机」）释放链路，它会立刻重新广播；要长期只给一台机用，就在其余机器上删掉配对 |
+| 重启后没网、`/state` 不通 | 老固件 WiFi 靠手动 `w` 启动，重启即丢 | 新固件**开机自动连**（约 40s，先跑完自检）；老固件发 `w` |
 | 主机报 `Peer removed pairing information` | 烧了 `merged.bin` 擦了 NVS，主机还留着旧密钥 | 主机删掉设备；以后只用 `flash_now.py` 默认（app-only） |
 | 已连接但打不出字 | 1) 演示已跑完没人看到 2) 链路未加密 3) 主机没建 HID 设备 | 发 `t` 复测；看 `[GAPT] enc=`；看 `[HID] state=` |
 | `enc=0` 一直是明文 | 外设没主动请求加密 | 库已在 `onConnect` 调 `NimBLEDevice::startSecurity()`，若仍 0 查 SMP 失败码 `st=` |
