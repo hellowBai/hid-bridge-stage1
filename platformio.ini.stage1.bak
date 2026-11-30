@@ -1,0 +1,37 @@
+; Cloud build config for stage1_selfcheck — ESP32-S3-WROOM-1-N16R8.
+; N16R8 = 16MB Quad SPI Flash (QIO) + 8MB Octal(OPI) PSRAM.
+; CRITICAL: memory_type must be qio_opi. The previous config omitted it, so
+; PlatformIO defaulted to quad PSRAM (qio_qspi) and the ROM boot tried to read
+; the 8-line PSRAM in quad mode -> "PSRAM ID read error: 0x00ffffff / wrong
+; PSRAM line mode" -> app never started, no BLE advertising.
+; BLE stack (2026-11-28 switched to single-device CompositeHID):
+;   lib/CompositeHID       = Mystfit ESP32-BLE-CompositeHID 0.4.0
+;   lib/NimBLE-Arduino     = h2zero 2.1.2
+;   lib/Callback           = tomstewart89 (CompositeHID dep)
+; Old T-vK BleKeyboard/BleMouse are vendored but IGNORED (lib_ignore below)
+; because two same-named Bluedroid peripherals broke macOS pairing.
+; Keep framework-arduinoespressif32 2.0.17: core 3.x changes build flags/PSRAM
+; layout and is untested on this board. NimBLE-Arduino is a standalone lib and
+; works fine on core 2.0.17.
+
+[env:esp32-s3-n16r8]
+platform = espressif32@6.7.0
+board = esp32-s3-n16r8
+framework = arduino
+board_build.flash_mode = qio
+board_build.arduino.memory_type = qio_opi
+board_build.flash_size = 16MB
+board_upload.flash_size = 16MB
+board_build.psram = opi
+board_build.partitions = default_16MB.csv
+build_flags =
+    -DBOARD_HAS_PSRAM
+    ; Mirror logs to BOTH ports: Serial -> native USB (port ②, currently plugged),
+    ; Serial0 -> UART0/CH343P (port ①). main.cpp logf() writes to both, so logs
+    ; are readable regardless of which Type-C port the user has plugged in.
+    -DARDUINO_USB_CDC_ON_BOOT=1
+monitor_speed = 115200
+upload_speed = 921600
+lib_ldf_mode = deep+
+; Do NOT compile the old Bluedroid libs — they conflict with NimBLE.
+lib_ignore = BleKeyboard, BleMouse

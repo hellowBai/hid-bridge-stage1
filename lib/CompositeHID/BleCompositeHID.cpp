@@ -190,16 +190,6 @@ void BleCompositeHID::taskServer(void *pvParameter)
     //esp_base_mac_addr_set(&newMACAddress[0]); // Set new MAC address 
     NimBLEDevice::init(BleCompositeHIDInstance->deviceName);
 
-    // [HID-Bridge patch] Ask for a large ATT MTU up front.
-    //
-    // NimBLE leaves the preferred MTU at the 23-byte minimum unless told
-    // otherwise. A 23-byte ATT MTU makes primary-service discovery need dozens
-    // of round trips for a descriptor as large as the HID service (report map is
-    // 134 bytes here), and hosts can give up or time out mid-discovery - which
-    // looks exactly like "the HID service does not exist". Every real BLE
-    // keyboard requests 185+.
-    NimBLEDevice::setMTU(517);
-
     // [HID-Bridge patch] Pin a stable random-static BLE address.
     //
     // Why this matters: the ESP32 has no public BLE address, so NimBLE generates
