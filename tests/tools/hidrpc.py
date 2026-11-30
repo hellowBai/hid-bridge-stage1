@@ -11,6 +11,7 @@ The board exposes a tiny RPC surface on port 80 (see 测试/README.md):
     GET /report                                  -> dump ATT table to serial
     GET /ble                                     -> BLE visibility snapshot
     GET /adv?on=0|1                              -> hide / become discoverable
+    GET /close                                   -> drop the current host link
     GET /ident?new=0|1                           -> new address + reboot
 
 Usage:
@@ -29,6 +30,7 @@ Usage:
     python3 测试/tools/hidrpc.py ble
     python3 测试/tools/hidrpc.py adv off        # stop advertising (hidden)
     python3 测试/tools/hidrpc.py adv on         # advertising again
+    python3 测试/tools/hidrpc.py close          # release whoever holds the link
     python3 测试/tools/hidrpc.py ident new      # new BLE address + reboot
     python3 测试/tools/hidrpc.py ident reset    # back to salt 0 + reboot
 
@@ -100,6 +102,7 @@ def main():
     sub.add_parser("state")
     sub.add_parser("report")
     sub.add_parser("ble")
+    sub.add_parser("close", help="drop the host holding the BLE link")
 
     p_adv = sub.add_parser("adv", help="hide or expose the device to scanners")
     p_adv.add_argument("mode", choices=["on", "off"])
@@ -146,6 +149,8 @@ def main():
         return call(a.host, "/report")
     if a.cmd == "ble":
         return call(a.host, "/ble")
+    if a.cmd == "close":
+        return call(a.host, "/close")
     if a.cmd == "adv":
         return call(a.host, "/adv?on=" + ("1" if a.mode == "on" else "0"))
     if a.cmd == "ident":

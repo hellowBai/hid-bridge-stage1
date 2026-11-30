@@ -662,6 +662,7 @@ static void typeAaaa() {
 //
 //   GET /adv?on=1   -> be discoverable again
 //   GET /adv?on=0   -> stop advertising (hidden from every scanner)
+//   GET /close      -> drop the current host so another one can find us
 //   GET /ident?new=1 -> salt+1 and reboot (become a different device)
 //   GET /ident?new=0 -> salt=0 and reboot (back to the factory address)
 //
@@ -690,6 +691,26 @@ static void advGuard() {
   if (millis() - g_adv_tick < 300) return;
   g_adv_tick = millis();
   advApply();
+}
+
+// A BLE peripheral serves exactly one host at a time, and while a link is up it
+// does not advertise — so a board that is "already connected" to some other
+// machine is invisible to every scanner. That is the single most confusing
+// failure mode in practice ("Windows can't find it" while a Mac/phone holds the
+// link), and it is not solvable from the scanner side.
+//
+// /close drops whoever holds the link; the disconnect callback restarts
+// advertising, so the device becomes discoverable within one guard tick.
+static int dropHosts() {
+  NimBLEServer *s = NimBLEDevice::getServer();
+  if (!s) return -1;
+  int n = 0;
+  std::vector<uint16_t> peers = s->getPeerDevices();
+  for (uint16_t h : peers) {
+    if (s->disconnect(h)) n++;
+  }
+  emitf("[ADV] dropped %d host link(s)", n);
+  return n;
 }
 
 // ------------------------------------------------------- RPC primitives -----
@@ -1007,6 +1028,23 @@ static void httpRoutes() {
                              : "advertising OFF (hidden)\n");
   });
 
+  // Release the current host so another machine can discover the board.
+  g_http.on("/close", HTTP_GET, []() {
+    int n = dropHosts();
+    if (n < 0) {
+      g_http.send(500, "text/plain", "no ble server\n");
+      return;
+    }
+    if (n == 0) {
+      g_http.send(409, "text/plain", "no host connected\n");
+      return;
+    }
+    advApply();   // advertise again right away, don't wait for the guard
+    char b[64];
+    snprintf(b, sizeof(b), "closed %d host link(s)\n", n);
+    g_http.send(200, "text/plain", b);
+  });
+
   // Reboots on purpose: the BLE address is computed in the library's task at
   // begin(), so a new salt cannot take effect on a live stack. The HTTP reply
   // is written first and given 200 ms to leave the socket.
@@ -1049,7 +1087,7 @@ static void httpRoutes() {
   emit("       GET /move?dx=<n>&dy=<n>[&wheel=<n>]\r\n");
   emit("       GET /click?btn=left|right|middle[&press=1|0]\r\n");
   emit("       GET /report  GET /autotype\r\n");
-  emit("       GET /ble  GET /adv?on=0|1  GET /ident?new=0|1\r\n");
+  emit("       GET /ble  GET /adv?on=0|1  GET /close  GET /ident?new=0|1\r\n");
 }
 
 // WiFi bring-up runs in its own task.
@@ -1238,9 +1276,20 @@ void setup() {
   testFlashUpper();
   emitReport();
 
-  // WiFi is opt-in (`w` command), not automatic: bringing up the radio shares
-  // the single 2.4 GHz front end with BLE, and the keyboard path must be proven
-  // clean before anything is allowed to compete with it.
+  // WiFi comes up on its own when NVS already holds a passphrase: leaving it
+  // behind a manual `w` means every reboot silently takes the HTTP control
+  // surface away, and "the network is down" is then indistinguishable from a
+  // crash. `w` still forces a retry, `W` still stops it.
+  //
+  // The bring-up runs in its own task, so the boot log and the BLE link are
+  // unaffected while DHCP works; if no credentials are stored nothing is
+  // started and the board stays serial-only, as before.
+  if (g_pwd_ovr.length()) {
+    emitf("[WIFI] auto-start with stored creds ssid=\"%s\"", g_ssid_ovr.c_str());
+    wifiKick();
+  } else {
+    emit("[WIFI] no stored creds, serial only (send `w` or `p <ssid> <pwd>`)");
+  }
 }
 
 // ----------------------------------------------------------------- loop ------

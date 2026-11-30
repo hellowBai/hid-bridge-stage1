@@ -146,9 +146,16 @@ PAGE = r"""<!doctype html>
       <button id="advoff" class="warn">隐藏（停广播）</button>
     </div>
     <div class="row">
+      <button id="closehost" class="warn">断开当前主机</button>
+    </div>
+    <div class="row">
       <button id="ident" class="warn">换新身份（salt+1 重启）</button>
     </div>
     <div class="hint" style="margin-top:8px">
+      BLE 外设同时只服务一台主机，<b>被连着的时候不广播</b>，其他电脑/手机就搜不到——
+      要换主机先点「断开当前主机」。
+    </div>
+    <div class="hint" style="margin-top:6px">
       换身份会把 BLE 地址改成新的，主机需要重新配对；重启期间页面会断一下，属正常。
     </div>
   </section>
@@ -314,8 +321,10 @@ window.addEventListener('blur', () => { modState = 0; });
 // ---- BLE visibility ----
 const advOn  = document.getElementById('advon');
 const advOff = document.getElementById('advoff');
+const closeHost = document.getElementById('closehost');
 advOn.onclick  = () => call('/adv?on=1').then(pollBle);
 advOff.onclick = () => call('/adv?on=0').then(pollBle);
+closeHost.onclick = () => call('/close').then(pollBle);
 document.getElementById('ident').onclick = () => {
   if (!confirm('换新身份 = BLE 地址改变 + 重启，主机需要重新配对。继续？')) return;
   log('正在换身份并重启…');
