@@ -23,8 +23,12 @@ import zipfile
 ROOT = "/Users/allen/Documents/project/鼠标模拟"
 SRC_FW = os.path.join(ROOT, "测试", "firmware")
 SRC_WF = os.path.join(ROOT, "测试", "tools", "test-build.yml")
+SRC_TOOLS = os.path.join(ROOT, "测试", "tools")
+SRC_README = os.path.join(ROOT, "测试", "README.md")
 REPO = os.path.join(ROOT, "中间产物", "cloud-build-repo")
 REPO_FW = os.path.join(REPO, "tests", "firmware")
+REPO_TOOLS = os.path.join(REPO, "tests", "tools")
+REPO_README = os.path.join(REPO, "tests", "README.md")
 REPO_WF = os.path.join(REPO, ".github", "workflows", "test-build.yml")
 OUT = os.path.join(ROOT, "测试", "build")
 LOG_DIR = os.path.join(ROOT, "测试", "logs")
@@ -66,6 +70,16 @@ def sync():
         shutil.rmtree(REPO_FW)
     shutil.copytree(SRC_FW, REPO_FW,
                     ignore=shutil.ignore_patterns(".pio", "*.pyc", "__pycache__"))
+    # The manual and the host-side client belong in the repo as well: without
+    # them a fresh clone can build the firmware but has no idea how to flash or
+    # drive it. They were copied by hand once and immediately drifted, so they
+    # are mirrored here.
+    if os.path.isdir(REPO_TOOLS):
+        shutil.rmtree(REPO_TOOLS)
+    shutil.copytree(SRC_TOOLS, REPO_TOOLS,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc",
+                                                  ".DS_Store", "btpair"))
+    shutil.copy2(SRC_README, REPO_README)
     os.makedirs(os.path.dirname(REPO_WF), exist_ok=True)
     shutil.copy2(SRC_WF, REPO_WF)
 

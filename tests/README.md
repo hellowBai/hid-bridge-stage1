@@ -15,7 +15,7 @@ ESP32-S3-N16R8 做的一块 **WiFi / 串口 → 蓝牙 HID 桥**板：主机通�
 | BLE HID 键盘（打字） | ✅ 已实测，Windows 上 `t` 命令成功打出 `aaaa` |
 | BLE HID 鼠标（移动/点击） | ✅ 描述符已包含，开机演示会画方块并点击一次 |
 | 串口控制通道 | ✅ `r i n s t T w W l p` 全部可用 |
-| WiFi + HTTP RPC | ✅ 已连通实测：`ip=192.168.10.106`、`/state` `/type` `/autotype` 全部返回正常 |
+| WiFi + HTTP RPC | ✅ `/state` `/type` `/key` `/move` `/click` 全套，配 `tools/hidrpc.py` 客户端 |
 | WiFi 与 BLE 共存 | ✅ WiFi 连上后 `enc=2 conn=1`，键盘仍可用 |
 | macOS 系统级配对 | ⚠️ 系统能识别为 Keyboard，但配对入口受限于 macOS UI，用手机/Windows 更省事 |
 
@@ -201,23 +201,51 @@ python3 测试/tools/serial_cmd.py l --read 20
 
 拿到 IP 后（**先在电脑上连同一个 WiFi**）：
 
-| 接口 | 方法 | 行为 | 返回 |
-|---|---|---|---|
-| `GET /state` | GET | 状态快照 | JSON：`fw/up_ms/hid/connected/ble_addr/salt/ip/rssi/ch` |
-| `GET /type` | GET | 打一次 `aaaa\r` | `typed aaaa` / `409 no host connected` |
-| `GET /autotype` | GET | 切换持续打字 | `autotype ON/OFF` |
-| `GET /report` | GET | 把状态报告打到串口 | `report printed to serial` |
+| 接口 | 行为 | 示例返回 |
+|---|---|---|
+| `GET /state` | 状态快照 | JSON：`fw/up_ms/hid/connected/ble_addr/salt/ip/rssi/ch` |
+| `GET /type?t=<text>` | 打一段 ASCII 文本（URL 编码），省略 `t` 打 `aaaa\r` | `typed 5/5 chars` |
+| `GET /key?code=<usage>&mod=<bitmap>[&hold=1\|0]` | 按一个键；`mod` 为修饰键位图，`hold=1` 只按下 / `hold=0` 只抬起 | `key code=0x0C mod=0x01 ok` |
+| `GET /move?dx=<n>&dy=<n>[&wheel=<n>]` | 鼠标相对移动（自动按 ±127 分片） | `moved dx=120 dy=-40 wheel=0` |
+| `GET /click?btn=left\|right\|middle[&press=1\|0]` | 鼠标点击，`press` 可拆成按下/抬起 | `btn=0x02 ok` |
+| `GET /autotype` | 切换持续打字（调试用） | `autotype ON/OFF` |
+| `GET /report` | 把状态报告打到串口 | `report printed to serial` |
+
+未连主机时所有注入接口返回 `409 no host connected`，不会静默丢包。
+
+`mod` 位图：`1=LCtrl 2=LShift 4=LAlt 8=LGui 16/32/64/128=右侧同名键`。
+常用键码：`0x04..0x1D` = `a..z`，`0x1E..0x27` = `1..0`，`0x28=Enter`
+`0x29=Esc` `0x2A=Backspace` `0x2B=Tab` `0x2C=Space`，方向键 `0x4F..0x52`。
+
+自带的客户端把参数解析、URL 编码和代理绕过都做好了：
 
 ```bash
-IP=192.168.1.23          # 换成日志里的实际地址
+IP=192.168.10.106        # 换成日志里的实际地址，或 export HID_HOST=...
 
-curl -s http://$IP/state
-curl -s http://$IP/type
-curl -s http://$IP/autotype
+python3 测试/tools/hidrpc.py --host $IP state
+python3 测试/tools/hidrpc.py --host $IP type "hello world"
+python3 测试/tools/hidrpc.py --host $IP tap enter
+python3 测试/tools/hidrpc.py --host $IP combo ctrl v      # 粘贴
+python3 测试/tools/hidrpc.py --host $IP key 0x0c 0x01     # Ctrl+I，等价写法
+python3 测试/tools/hidrpc.py --host $IP move 120 -40 --wheel -3
+python3 测试/tools/hidrpc.py --host $IP click right
+python3 测试/tools/hidrpc.py --host $IP press left        # 拖拽起手
+python3 测试/tools/hidrpc.py --host $IP release left
+```
+
+退出码：`0` 成功、`1` 板子回了错误（409 = 主机没连上）、`2` 板子不可达——
+可以直接当断言用。
+
+只想要裸 HTTP 也行：
+
+```bash
+curl -s --noproxy '*' http://$IP/state
+curl -s --noproxy '*' "http://$IP/type?t=hello"
+curl -s --noproxy '*' "http://$IP/move?dx=200&dy=0"
 ```
 
 这就是「WiFi 写入 → 蓝牙输出」的桥：任何能发 HTTP 的程序（脚本、手机、另一台电脑）
-都能变成这个键盘的输入源。
+都能变成这个键盘/鼠标的输入源。
 
 > WiFi 和 BLE 共用一颗 2.4 GHz 射频。WiFi 起来后务必复测 `t`，确认 HID 仍然可用
 > （吞吐和延迟会有变化）。串口始终是兜底通道。
