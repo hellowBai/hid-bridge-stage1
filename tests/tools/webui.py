@@ -83,6 +83,14 @@ PAGE = r"""<!doctype html>
   button.primary:hover{background:#1c4327}
   button.warn{background:#3a2418; border-color:#6b442c; color:#ffd9be}
   .hint{color:var(--dim); font-size:12px}
+  .kv{display:flex; justify-content:space-between; gap:12px; padding:5px 0;
+      border-bottom:1px solid #1b2129; font-size:13px}
+  .kv:last-of-type{border-bottom:none}
+  .kv span{color:var(--dim)}
+  .kv b{font-weight:500; font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .kv b.ok{color:var(--accent)}
+  .kv b.no{color:var(--err)}
+  .kv b.mid{color:var(--warn)}
   .grid{display:grid; grid-template-columns:repeat(4,1fr); gap:8px}
   .grid button{padding:9px 4px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px}
   #pad{
@@ -127,6 +135,30 @@ PAGE = r"""<!doctype html>
   </section>
 
   <section class="card">
+    <h2>蓝牙可见性</h2>
+    <div class="kv"><span>设备名</span><b>HID-Bridge-Test</b></div>
+    <div class="kv"><span>地址</span><b id="baddr">—</b></div>
+    <div class="kv"><span>广播</span><b id="badv">—</b></div>
+    <div class="kv"><span>主机连接</span><b id="bconn">—</b></div>
+    <div class="kv"><span>加密握手</span><b id="benc">—</b></div>
+    <div class="row">
+      <button id="advon">允许被搜索</button>
+      <button id="advoff" class="warn">隐藏（停广播）</button>
+    </div>
+    <div class="row">
+      <button id="ident" class="warn">换新身份（salt+1 重启）</button>
+    </div>
+    <div class="hint" style="margin-top:8px">
+      换身份会把 BLE 地址改成新的，主机需要重新配对；重启期间页面会断一下，属正常。
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>快捷键 <span class="hint" style="text-transform:none;letter-spacing:0">— 也可以直接在页面空白处敲真键盘（修饰键会自动带上）</span></h2>
+    <div class="grid" id="keys"></div>
+  </section>
+
+  <section class="card">
     <h2>鼠标</h2>
     <div id="pad">在此按住拖动 → 移动被控机鼠标</div>
     <div class="mb">
@@ -139,11 +171,6 @@ PAGE = r"""<!doctype html>
       <button data-wheel="1">滚轮 ↓</button>
     </div>
     <div class="row"><span class="hint">按住按钮不放可以做拖拽，松开即抬起</span></div>
-  </section>
-
-  <section class="card" style="grid-column:1/-1">
-    <h2>快捷键 <span class="hint" style="text-transform:none;letter-spacing:0">— 也可以直接在页面空白处敲真键盘（修饰键会自动带上）</span></h2>
-    <div class="grid" id="keys"></div>
   </section>
 
   <pre id="log"></pre>
@@ -284,6 +311,38 @@ document.addEventListener('keyup', e => {
 });
 window.addEventListener('blur', () => { modState = 0; });
 
+// ---- BLE visibility ----
+const advOn  = document.getElementById('advon');
+const advOff = document.getElementById('advoff');
+advOn.onclick  = () => call('/adv?on=1').then(pollBle);
+advOff.onclick = () => call('/adv?on=0').then(pollBle);
+document.getElementById('ident').onclick = () => {
+  if (!confirm('换新身份 = BLE 地址改变 + 重启，主机需要重新配对。继续？')) return;
+  log('正在换身份并重启…');
+  call('/ident?new=1');
+  setTimeout(poll, 6000);
+};
+
+function markEl(id, text, cls) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = cls || '';
+}
+
+async function pollBle() {
+  try {
+    const b = await (await fetch('/api/ble', {cache: 'no-store'})).json();
+    markEl('baddr', b.addr);
+    markEl('badv', b.adv === 1 ? '广播中' : (b.connected ? '连接中已停' : '已停止'),
+           b.adv === 1 ? 'ok' : (b.connected ? 'mid' : 'no'));
+    markEl('bconn', b.connected ? '已连接（' + b.conns + ' 条）' : '无',
+           b.connected ? 'ok' : 'no');
+    markEl('benc', b.enc_events + ' 次', b.enc_events > 0 ? 'ok' : 'mid');
+  } catch (err) {
+    markEl('badv', '板子不可达', 'no');
+  }
+}
+
 // ---- status polling ----
 const set = (id, v) => document.getElementById(id).textContent = v;
 async function poll() {
@@ -304,6 +363,8 @@ async function poll() {
 }
 poll();
 setInterval(poll, 1500);
+pollBle();
+setInterval(pollBle, 1500);
 log('控制台就绪，等待操作');
 </script>
 </body>

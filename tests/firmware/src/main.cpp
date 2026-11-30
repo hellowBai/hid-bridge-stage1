@@ -653,6 +653,45 @@ static void typeAaaa() {
   }
 }
 
+// ------------------------------------------------------- BLE visibility ------
+//
+// "Can a host even see it?" is a different question from "does typing work",
+// and it is the one that actually bites: a stale bond, or advertising that
+// stopped after a disconnect, makes the board invisible with nothing on the
+// input path to blame. So visibility is remote-controllable as well:
+//
+//   GET /adv?on=1   -> be discoverable again
+//   GET /adv?on=0   -> stop advertising (hidden from every scanner)
+//   GET /ident?new=1 -> salt+1 and reboot (become a different device)
+//   GET /ident?new=0 -> salt=0 and reboot (back to the factory address)
+//
+// The guard has to run from loop() rather than only at the call site: the
+// library restarts advertising on every disconnect (that fix lives in
+// BleConnectionStatus), so a one-shot stop() would be undone by the next
+// disconnect and "hidden" would quietly stop being true.
+static bool          g_adv_wanted = true;
+static unsigned long g_adv_tick   = 0;
+
+static void advApply() {
+  NimBLEAdvertising *a = NimBLEDevice::getAdvertising();
+  if (!a) return;
+  if (g_hid.isConnected()) return;   // nothing to advertise while a link is up
+  bool on = a->isAdvertising();
+  if (g_adv_wanted && !on) {
+    a->start();
+    emit("[ADV] re-advertising\r\n");
+  } else if (!g_adv_wanted && on) {
+    a->stop();
+    emit("[ADV] advertising stopped (hidden)\r\n");
+  }
+}
+
+static void advGuard() {
+  if (millis() - g_adv_tick < 300) return;
+  g_adv_tick = millis();
+  advApply();
+}
+
 // ------------------------------------------------------- RPC primitives -----
 //
 // Everything below is what a remote caller is allowed to do to the host: press
@@ -935,6 +974,68 @@ static void httpRoutes() {
     g_http.send(200, "text/plain", "report printed to serial\n");
   });
 
+  // --- BLE visibility / identity --------------------------------------------
+  g_http.on("/ble", HTTP_GET, []() {
+    NimBLEAdvertising *a = NimBLEDevice::getAdvertising();
+    NimBLEServer      *s = NimBLEDevice::getServer();
+    char b[360];
+    snprintf(b, sizeof(b),
+             "{\"name\":\"HID-Bridge-Test\",\"addr\":\"%s\",\"adv\":%d,"
+             "\"wanted\":%d,\"connected\":%s,\"conns\":%d,"
+             "\"enc_events\":%d,\"salt\":%u,\"hidden\":%s}",
+             NimBLEDevice::getAddress().toString().c_str(),
+             a ? (int)a->isAdvertising() : -1,
+             (int)g_adv_wanted,
+             g_hid.isConnected() ? "true" : "false",
+             s ? (int)s->getConnectedCount() : -1,
+             g_gap_enc, (unsigned)hidBridgeAddrSalt,
+             (a && !a->isAdvertising() && !g_hid.isConnected()) ? "true" : "false");
+    g_http.send(200, "application/json", b);
+  });
+
+  g_http.on("/adv", HTTP_GET, []() {
+    String v = g_http.arg("on");
+    if (v == "0")      g_adv_wanted = false;
+    else if (v == "1") g_adv_wanted = true;
+    else {
+      g_http.send(400, "text/plain", "use /adv?on=1 or on=0\n");
+      return;
+    }
+    advApply();   // act now instead of waiting for the next guard tick
+    g_http.send(200, "text/plain",
+                g_adv_wanted ? "advertising ON (discoverable)\n"
+                             : "advertising OFF (hidden)\n");
+  });
+
+  // Reboots on purpose: the BLE address is computed in the library's task at
+  // begin(), so a new salt cannot take effect on a live stack. The HTTP reply
+  // is written first and given 200 ms to leave the socket.
+  g_http.on("/ident", HTTP_GET, []() {
+    String v = g_http.arg("new");
+    uint8_t next = 0;
+    if (v == "1") {
+      Preferences p;
+      if (p.begin("hidbr", false)) {
+        next = (uint8_t)(p.getUChar("salt", 0) + 1);
+        if (next == 0) next = 1;
+        p.putUChar("salt", next);
+        p.end();
+      }
+    } else if (v == "0") {
+      Preferences p;
+      if (p.begin("hidbr", false)) { p.putUChar("salt", 0); p.end(); }
+    } else {
+      g_http.send(400, "text/plain", "use /ident?new=1 or new=0\n");
+      return;
+    }
+    char b[96];
+    snprintf(b, sizeof(b), "salt=%u, rebooting (re-pair on the host)\n",
+             (unsigned)next);
+    g_http.send(200, "text/plain", b);
+    delay(200);
+    esp_restart();
+  });
+
   g_http.onNotFound([]() {
     g_http.send(404, "application/json", "{\"error\":\"unknown path\"}");
   });
@@ -948,6 +1049,7 @@ static void httpRoutes() {
   emit("       GET /move?dx=<n>&dy=<n>[&wheel=<n>]\r\n");
   emit("       GET /click?btn=left|right|middle[&press=1|0]\r\n");
   emit("       GET /report  GET /autotype\r\n");
+  emit("       GET /ble  GET /adv?on=0|1  GET /ident?new=0|1\r\n");
 }
 
 // WiFi bring-up runs in its own task.
@@ -1275,6 +1377,7 @@ void loop() {
   }
 
   wifiPoll();   // no-op until `w` is sent
+  advGuard();   // keeps "hidden" hidden across the library's auto-restart
 
   delay(20);
 }
