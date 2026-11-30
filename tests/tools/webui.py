@@ -20,6 +20,7 @@ import argparse
 import os
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -422,6 +423,24 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("[webui] " + (fmt % args) + "\n")
 
 
+def daemonize():
+    """Detach from the controlling session so the server survives the shell
+    (and the agent turn) that started it. Two forks: the first leaves the
+    process group, setsid() then detaches from the terminal, the second makes
+    sure we can never reacquire one."""
+    if os.fork() > 0:
+        time.sleep(0.8)      # let the parent return after the child is set up
+        sys.exit(0)
+    os.setsid()
+    if os.fork() > 0:
+        sys.exit(0)
+    log = os.open("/tmp/webui.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    os.dup2(log, 1)
+    os.dup2(log, 2)
+    devnull = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(devnull, 0)
+
+
 def main():
     global BOARD
     ap = argparse.ArgumentParser(description=__doc__,
@@ -429,13 +448,18 @@ def main():
     ap.add_argument("--board", default=BOARD, help="board IP (default %(default)s)")
     ap.add_argument("--port", type=int, default=8787)
     ap.add_argument("--open", action="store_true", help="open the browser")
+    ap.add_argument("--daemon", action="store_true",
+                    help="detach and keep running after the shell exits (log: /tmp/webui.log)")
     a = ap.parse_args()
 
     BOARD = a.board
 
+    if a.daemon:
+        daemonize()
+
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     url = f"http://127.0.0.1:{a.port}"
-    print(f"webui on {url}  ->  board {BOARD}")
+    print(f"webui on {url}  ->  board {BOARD}", flush=True)
     if a.open:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()
     try:

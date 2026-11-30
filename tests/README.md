@@ -268,6 +268,21 @@ curl -s --noproxy '*' "http://$IP/move?dx=200&dy=0"
 这就是「WiFi 写入 → 蓝牙输出」的桥：任何能发 HTTP 的程序（脚本、手机、另一台电脑）
 都能变成这个键盘/鼠标的输入源。
 
+### 5.3 网页控制台
+
+不想敲命令就用这个：它在本地起一个小服务，页面同源反代 `/api/*` 到板子
+（同源才没有 CORS 和 `file://` 限制），能看状态、发文本、点快捷键、拖鼠标、
+开关蓝牙可见性。
+
+```bash
+python3 测试/tools/webui.py --open             # 前台跑，关终端即停
+python3 测试/tools/webui.py --daemon           # 后台常驻，日志 /tmp/webui.log
+python3 测试/tools/webui.py --board 192.168.1.23 --daemon   # 板子换了 IP
+```
+
+`--daemon` 用两次 fork + `setsid()` 脱离会话：**不会**在关终端、或启动它的
+进程退出时被杀（之前用普通后台任务起，会话一中断服务就跟着没了）。
+
 > WiFi 和 BLE 共用一颗 2.4 GHz 射频。WiFi 起来后务必复测 `t`，确认 HID 仍然可用
 > （吞吐和延迟会有变化）。串口始终是兜底通道。
 
