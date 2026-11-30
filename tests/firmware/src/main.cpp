@@ -340,6 +340,18 @@ static void testGatt() {
   NimBLEServer *s = NimBLEDevice::getServer();
   if (!s) { record(false, "T8_GATT", "server=null"); return; }
 
+  // The GATT table is built by the library's own task after begin(), not by the
+  // call that starts it. When this check won the race every handle read 0 and
+  // the test reported FAIL on a build that was perfectly fine — a self test
+  // that cries wolf is worse than no self test, so wait for the table first.
+  unsigned long t0 = millis();
+  while (millis() - t0 < 3000) {
+    NimBLEService *h = s->getServiceByUUID(NimBLEUUID((uint16_t)0x1812));
+    NimBLECharacteristic *m = h ? h->getCharacteristic(NimBLEUUID((uint16_t)0x2A4B)) : nullptr;
+    if (h && h->getHandle() != 0 && m && m->getValue().size() > 0) break;
+    delay(50);
+  }
+
   NimBLEService *hid = s->getServiceByUUID(NimBLEUUID((uint16_t)0x1812));
   NimBLEService *dis = s->getServiceByUUID(NimBLEUUID((uint16_t)0x180A));
   NimBLEService *bat = s->getServiceByUUID(NimBLEUUID((uint16_t)0x180F));
@@ -898,6 +910,10 @@ static void httpRoutes() {
   });
 
   // --- /type?t=<text>  : type a string (defaults to the old "aaaa\r" probe) --
+  //
+  // &ms=<n> sets the per-character hold/gap in ms (default 8). A host behind an
+  // input method, a remote desktop session or a slow USB stack can swallow keys
+  // typed at 60 chars/s; raising this is the cure and costs nothing else.
   g_http.on("/type", HTTP_GET, []() {
     if (!g_hid.isConnected()) {
       g_http.send(409, "text/plain", "no host connected\n");
@@ -905,9 +921,16 @@ static void httpRoutes() {
     }
     String t = g_http.arg("t");
     if (!t.length()) t = "aaaa\r";
-    size_t n = typeAscii(t, 8);
+    int ms = 8;
+    if (g_http.hasArg("ms")) {
+      ms = g_http.arg("ms").toInt();
+      if (ms < 2)   ms = 2;
+      if (ms > 250) ms = 250;
+    }
+    size_t n = typeAscii(t, (uint16_t)ms);
     char b[96];
-    snprintf(b, sizeof(b), "typed %u/%u chars\n", (unsigned)n, (unsigned)t.length());
+    snprintf(b, sizeof(b), "typed %u/%u chars (ms=%d)\n", (unsigned)n,
+             (unsigned)t.length(), ms);
     g_http.send(200, "text/plain", b);
   });
 

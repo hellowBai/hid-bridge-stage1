@@ -112,6 +112,9 @@ def main():
 
     p_type = sub.add_parser("type")
     p_type.add_argument("text", nargs="+")
+    p_type.add_argument("--ms", type=int, default=None,
+                       help="per-char hold/gap in ms (2-250); raise it when the "
+                            "host swallows keys (input method, RDP, slow USB)")
 
     p_key = sub.add_parser("key")
     p_key.add_argument("code", help="HID usage, hex or decimal")
@@ -156,7 +159,10 @@ def main():
     if a.cmd == "ident":
         return call(a.host, "/ident?new=" + ("1" if a.mode == "new" else "0"))
     if a.cmd == "type":
-        return call(a.host, "/type?t=" + urllib.parse.quote(" ".join(a.text)))
+        q = "/type?t=" + urllib.parse.quote(" ".join(a.text))
+        if a.ms is not None:
+            q += f"&ms={a.ms}"
+        return call(a.host, q)
     if a.cmd == "key":
         q = f"/key?code={int(a.code, 0)}&mod={int(a.mod, 0)}"
         if a.hold is not None:
