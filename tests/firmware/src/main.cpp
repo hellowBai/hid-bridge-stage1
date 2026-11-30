@@ -653,6 +653,115 @@ static void typeAaaa() {
   }
 }
 
+// ------------------------------------------------------- RPC primitives -----
+//
+// Everything below is what a remote caller is allowed to do to the host: press
+// a key, type a string, move the pointer, click. They are deliberately dumb and
+// synchronous — one HTTP request = one completed action — because the assertion
+// side ("did the host receive it?") needs the request to return only after the
+// HID reports have actually gone out. Making them async would only mean the
+// caller has to poll, and polling a keyboard is how you get flaky tests.
+
+// US layout only. Non-ASCII (CJK) needs an IME on the host and cannot be sent
+// as a HID usage code at all, so it is dropped instead of typed as garbage.
+static bool asciiToKey(char c, uint8_t *code, bool *shift) {
+  if (c >= 'a' && c <= 'z') { *code = KEY_A + (c - 'a'); *shift = false; return true; }
+  if (c >= 'A' && c <= 'Z') { *code = KEY_A + (c - 'A'); *shift = true;  return true; }
+  if (c >= '1' && c <= '9') { *code = KEY_1 + (c - '1'); *shift = false; return true; }
+  switch (c) {
+    case '0':  *code = KEY_0;         *shift = false; return true;
+    case '\n':
+    case '\r': *code = KEY_ENTER;     *shift = false; return true;
+    case '\t': *code = KEY_TAB;       *shift = false; return true;
+    case '\b': *code = KEY_BACKSPACE; *shift = false; return true;
+    case 0x1b: *code = KEY_ESC;       *shift = false; return true;
+    case ' ':  *code = KEY_SPACE;     *shift = false; return true;
+    case '-':  *code = KEY_MINUS;     *shift = false; return true;
+    case '_':  *code = KEY_MINUS;     *shift = true;  return true;
+    case '=':  *code = KEY_EQUAL;     *shift = false; return true;
+    case '+':  *code = KEY_EQUAL;     *shift = true;  return true;
+    case '[':  *code = KEY_LEFTBRACE; *shift = false; return true;
+    case '{':  *code = KEY_LEFTBRACE; *shift = true;  return true;
+    case ']':  *code = KEY_RIGHTBRACE;*shift = false; return true;
+    case '}':  *code = KEY_RIGHTBRACE;*shift = true;  return true;
+    case '\\': *code = KEY_BACKSLASH; *shift = false; return true;
+    case '|':  *code = KEY_BACKSLASH; *shift = true;  return true;
+    case ';':  *code = KEY_SEMICOLON; *shift = false; return true;
+    case ':':  *code = KEY_SEMICOLON; *shift = true;  return true;
+    case '\'': *code = KEY_APOSTROPHE;*shift = false; return true;
+    case '"':  *code = KEY_APOSTROPHE;*shift = true;  return true;
+    case '`':  *code = KEY_GRAVE;     *shift = false; return true;
+    case '~':  *code = KEY_GRAVE;     *shift = true;  return true;
+    case ',':  *code = KEY_COMMA;     *shift = false; return true;
+    case '<':  *code = KEY_COMMA;     *shift = true;  return true;
+    case '.':  *code = KEY_DOT;       *shift = false; return true;
+    case '>':  *code = KEY_DOT;       *shift = true;  return true;
+    case '/':  *code = KEY_SLASH;     *shift = false; return true;
+    case '?':  *code = KEY_SLASH;     *shift = true;  return true;
+    case '!':  *code = KEY_1;         *shift = true;  return true;
+    case '@':  *code = KEY_2;         *shift = true;  return true;
+    case '#':  *code = KEY_3;         *shift = true;  return true;
+    case '$':  *code = KEY_4;         *shift = true;  return true;
+    case '%':  *code = KEY_5;         *shift = true;  return true;
+    case '^':  *code = KEY_6;         *shift = true;  return true;
+    case '&':  *code = KEY_7;         *shift = true;  return true;
+    case '*':  *code = KEY_8;         *shift = true;  return true;
+    case '(':  *code = KEY_9;         *shift = true;  return true;
+    case ')':  *code = KEY_0;         *shift = true;  return true;
+    default: return false;
+  }
+}
+
+// One tap. `mod` is the HID modifier bitmap (1=LCtrl 2=LShift 4=LAlt 8=LGui,
+// 16/32/64/128 = the right-hand variants), so /key?code=12&mod=1 is Ctrl+I.
+static void tapKey(uint8_t code, uint8_t mod, uint16_t hold_ms) {
+  if (mod) g_kb->modifierKeyPress(mod);
+  g_kb->keyPress(code);
+  g_kb->sendKeyReport();
+  delay(hold_ms);
+  g_kb->keyRelease(code);
+  if (mod) g_kb->modifierKeyRelease(mod);
+  g_kb->sendKeyReport();
+}
+
+static size_t typeAscii(const String &s, uint16_t per_char_ms) {
+  size_t sent = 0;
+  for (size_t i = 0; i < s.length(); i++) {
+    uint8_t code;
+    bool sh;
+    if (!asciiToKey(s[i], &code, &sh)) continue;
+    tapKey(code, sh ? KEY_MOD_LSHIFT : 0, per_char_ms);
+    delay(per_char_ms);
+    sent++;
+  }
+  return sent;
+}
+
+// DX/DY arrive as int but the HID report can only carry one byte per axis, so
+// a 1000 px jump is chunked into 127 px reports. Without this a large move
+// silently wraps around and the pointer lands somewhere random.
+static void mouseMoveChunked(long dx, long dy, long wheel) {
+  do {
+    signed char sx = (signed char)(dx > 127 ? 127 : (dx < -127 ? -127 : dx));
+    signed char sy = (signed char)(dy > 127 ? 127 : (dy < -127 ? -127 : dy));
+    signed char sw = (signed char)(wheel > 127 ? 127 : (wheel < -127 ? -127 : wheel));
+    if (sx || sy || sw) {
+      g_ms->mouseMove(sx, sy, 0, sw);
+      g_ms->sendMouseReport();
+      delay(2);
+    }
+    dx -= sx; dy -= sy; wheel -= sw;
+  } while (dx || dy || wheel);
+}
+
+static uint8_t mouseButtonFrom(const String &name) {
+  if (name.equalsIgnoreCase("right"))  return MOUSE_LOGICAL_RIGHT_BUTTON;
+  if (name.equalsIgnoreCase("middle")) return MOUSE_LOGICAL_BUTTON_3;
+  if (name.equalsIgnoreCase("back"))   return MOUSE_LOGICAL_BUTTON_4;
+  if (name.equalsIgnoreCase("forward"))return MOUSE_LOGICAL_BUTTON_5;
+  return MOUSE_LOGICAL_LEFT_BUTTON;
+}
+
 // ------------------------------------------------------------ WiFi + RPC ---
 //
 // The board is expected to live on the "Kaltsit" network so the host can drive
@@ -728,13 +837,91 @@ static void httpRoutes() {
     g_http.send(200, "application/json", b);
   });
 
+  // --- /type?t=<text>  : type a string (defaults to the old "aaaa\r" probe) --
   g_http.on("/type", HTTP_GET, []() {
     if (!g_hid.isConnected()) {
       g_http.send(409, "text/plain", "no host connected\n");
       return;
     }
-    typeAaaa();
-    g_http.send(200, "text/plain", "typed aaaa\\r\n");
+    String t = g_http.arg("t");
+    if (!t.length()) t = "aaaa\r";
+    size_t n = typeAscii(t, 8);
+    char b[96];
+    snprintf(b, sizeof(b), "typed %u/%u chars\n", (unsigned)n, (unsigned)t.length());
+    g_http.send(200, "text/plain", b);
+  });
+
+  // --- /key?code=<hid usage>&mod=<bitmap>[&hold=<0|1>] -----------------------
+  // hold omitted -> tap (press + release). hold=1 -> press only, hold=0 -> release
+  // only, so a caller can build chord/held-key scenarios by hand.
+  g_http.on("/key", HTTP_GET, []() {
+    if (!g_hid.isConnected()) {
+      g_http.send(409, "text/plain", "no host connected\n");
+      return;
+    }
+    long code = strtol(g_http.arg("code").c_str(), nullptr, 0);
+    long mod  = strtol(g_http.arg("mod").c_str(),  nullptr, 0);
+    if (code < 1 || code > 0xFF) {
+      g_http.send(400, "text/plain", "bad code (1..255)\n");
+      return;
+    }
+    String hold = g_http.arg("hold");
+    if (hold == "1") {
+      if (mod) g_kb->modifierKeyPress((uint8_t)mod);
+      g_kb->keyPress((uint8_t)code);
+      g_kb->sendKeyReport();
+    } else if (hold == "0") {
+      g_kb->keyRelease((uint8_t)code);
+      if (mod) g_kb->modifierKeyRelease((uint8_t)mod);
+      g_kb->sendKeyReport();
+    } else {
+      tapKey((uint8_t)code, (uint8_t)mod, 15);
+    }
+    char b[80];
+    snprintf(b, sizeof(b), "key code=0x%02X mod=0x%02X ok\n",
+             (unsigned)code, (unsigned)mod);
+    g_http.send(200, "text/plain", b);
+  });
+
+  // --- /move?dx=&dy=&wheel= : relative pointer motion ------------------------
+  g_http.on("/move", HTTP_GET, []() {
+    if (!g_hid.isConnected()) {
+      g_http.send(409, "text/plain", "no host connected\n");
+      return;
+    }
+    long dx    = strtol(g_http.arg("dx").c_str(),    nullptr, 10);
+    long dy    = strtol(g_http.arg("dy").c_str(),    nullptr, 10);
+    long wheel = strtol(g_http.arg("wheel").c_str(), nullptr, 10);
+    mouseMoveChunked(dx, dy, wheel);
+    char b[96];
+    snprintf(b, sizeof(b), "moved dx=%ld dy=%ld wheel=%ld\n", dx, dy, wheel);
+    g_http.send(200, "text/plain", b);
+  });
+
+  // --- /click?btn=left|right|middle[&press=1|0] ------------------------------
+  g_http.on("/click", HTTP_GET, []() {
+    if (!g_hid.isConnected()) {
+      g_http.send(409, "text/plain", "no host connected\n");
+      return;
+    }
+    uint8_t btn = mouseButtonFrom(g_http.arg("btn"));
+    String  pr  = g_http.arg("press");
+    if (pr == "1") {
+      g_ms->mousePress(btn);
+      g_ms->sendMouseReport();
+    } else if (pr == "0") {
+      g_ms->mouseRelease(btn);
+      g_ms->sendMouseReport();
+    } else {
+      g_ms->mousePress(btn);
+      g_ms->sendMouseReport();
+      delay(30);
+      g_ms->mouseRelease(btn);
+      g_ms->sendMouseReport();
+    }
+    char b[64];
+    snprintf(b, sizeof(b), "btn=0x%02X ok\n", (unsigned)btn);
+    g_http.send(200, "text/plain", b);
   });
 
   g_http.on("/autotype", HTTP_GET, []() {
@@ -754,7 +941,13 @@ static void httpRoutes() {
 
   g_http.begin();
   g_http_started = true;
-  emit("[WIFI] http rpc listening on :80 (/state /type /autotype /report)\r\n");
+  emit("[WIFI] http rpc listening on :80\r\n");
+  emit("       GET /state\r\n");
+  emit("       GET /type?t=<text>\r\n");
+  emit("       GET /key?code=<usage>&mod=<bitmap>[&hold=1|0]\r\n");
+  emit("       GET /move?dx=<n>&dy=<n>[&wheel=<n>]\r\n");
+  emit("       GET /click?btn=left|right|middle[&press=1|0]\r\n");
+  emit("       GET /report  GET /autotype\r\n");
 }
 
 // WiFi bring-up runs in its own task.
