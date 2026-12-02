@@ -8,7 +8,7 @@ ESP32-S3-WROOM-1-N16R8（16MB Flash + 8MB PSRAM）的 HID 桥固件：BLE HID（
 - `lib/`：BLE HID 库（BleKeyboard / BleMouse / CompositeHID / Callback / NimBLE-Arduino）
 - `boards/`：板型 JSON
 - `platformio.ini`、`partitions_test.csv`：PlatformIO 工程配置
-- `tests/README.md`、`tests/tools/`：详细文档与本地工具
+- `.github/workflows/build.yml`：云编译工作流
 
 ## 编译
 
