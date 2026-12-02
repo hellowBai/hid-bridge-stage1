@@ -176,16 +176,26 @@ python3 测试/tools/serial_cmd.py n --read 3    # 换身份
 
 ### 5.2 WiFi + HTTP RPC
 
-WiFi 凭据**只在编译期注入**，固件里没有运行时改 SSID/密码的入口（没有串口 `p` 命令、没有 NVS 覆盖）。换网或改密码必须重新编译并烧录固件。
+WiFi 凭据有两种来源：
 
-云编译时由 GitHub Actions 从仓库 Secrets 读取并作为编译宏注入：
+1. **编译期注入（云编译）**：GitHub Actions 从仓库 Secrets 读取，作为编译宏烧进固件。
+2. **运行时覆盖（串口 `p` 命令）**：`p <ssid> <password>` 写入 NVS，掉电不丢，且优先于编译期的值。
+
+源码里只有占位符 `YOUR_WIFI_SSID` / `YOUR_WIFI_PASSWORD`，真实口令不出现在源码或 git 历史中。本地直编未注入宏时会尝试连占位符网络，只能用 `p` 命令覆盖。
+
+云编译参数来自仓库 Secrets：
 
 - `WIFI_SSID` → 宏 `BOARD_WIFI_SSID`
 - `WIFI_PWD` → 宏 `BOARD_WIFI_PWD`
 
-源码里只有占位符 `YOUR_WIFI_SSID` / `YOUR_WIFI_PASSWORD`，真实口令不出现在源码或 git 历史中。本地直编未注入宏时会尝试连占位符网络，必然失败——正常用法是走云编译。
+换网或改密码，走串口 `p` 命令即可，不用重新编译：
 
-**开机自动连**，不用再发 `w`（`w` 仍可强制重试，`W` 停止）。日志：
+```bash
+python3 测试/tools/serial_cmd.py "p <ssid> <password>" --read 20
+# 凭据写进 NVS，掉电不丢，且不会出现在 git 里
+```
+
+**开机自动连**（NVS 凭据优先，其次编译期值），不用再发 `w`（`w` 仍可强制重试，`W` 停止）。日志：
 
 ```
 [WIFI] connecting ssid="<configured>" pw_len=<n> heap=<n>
