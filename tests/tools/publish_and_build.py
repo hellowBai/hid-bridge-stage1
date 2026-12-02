@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sync 测试/firmware -> repo tests/firmware, push, wait for the cloud build,
+"""Sync 测试/firmware -> repo root (src/ + config), push, wait for the cloud build,
 download the artifact into 测试/build/.
 
 Usage:
@@ -19,10 +19,10 @@ import zipfile
 
 ROOT = "/Users/allen/Documents/project/鼠标模拟"
 SRC_FW = os.path.join(ROOT, "测试", "firmware")
-SRC_WF = os.path.join(ROOT, "测试", "tools", "test-build.yml")
+SRC_WF = os.path.join(ROOT, "测试", "tools", "build.yml")
 REPO = os.path.join(ROOT, "中间产物", "cloud-build-repo")
-REPO_FW = os.path.join(REPO, "tests", "firmware")
-REPO_WF = os.path.join(REPO, ".github", "workflows", "test-build.yml")
+REPO_FW = REPO  # project root: src/, lib/, boards/, platformio.ini
+REPO_WF = os.path.join(REPO, ".github", "workflows", "build.yml")
 OUT = os.path.join(ROOT, "测试", "build")
 TOKEN_FILE = os.path.expanduser("~/.workbuddy/secrets/github-token.json")
 OWNER_REPO = "hellowBai/hid-bridge-stage1"
@@ -49,17 +49,19 @@ def api(path):
 
 
 def sync():
-    if os.path.isdir(REPO_FW):
-        shutil.rmtree(REPO_FW)
-    shutil.copytree(SRC_FW, REPO_FW,
-                    ignore=shutil.ignore_patterns(".pio", "*.pyc", "__pycache__"))
+    # 把 测试/firmware 的内容铺到仓库根：src/*、platformio.ini、partitions_test.csv
+    os.makedirs(os.path.join(REPO, "src"), exist_ok=True)
+    for f in ("main.cpp", "console_html.h", "minboot.cpp", "probe.cpp"):
+        shutil.copy2(os.path.join(SRC_FW, "src", f), os.path.join(REPO, "src", f))
+    for f in ("platformio.ini", "partitions_test.csv"):
+        shutil.copy2(os.path.join(SRC_FW, f), os.path.join(REPO, f))
     os.makedirs(os.path.dirname(REPO_WF), exist_ok=True)
     shutil.copy2(SRC_WF, REPO_WF)
     print("synced ->", os.path.relpath(REPO_FW, ROOT), "and", os.path.relpath(REPO_WF, ROOT))
 
 
 def commit_push(msg):
-    sh(["git", "add", "-A", "tests", ".github"], cwd=REPO)
+    sh(["git", "add", "-A", "src", "platformio.ini", "partitions_test.csv", "tests", ".github"], cwd=REPO)
     diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=REPO)
     if diff.returncode == 0:
         print("no changes to commit (rebuilding existing HEAD)")
@@ -79,7 +81,7 @@ def wait_run(sha, timeout=600):
     while time.time() - t0 < timeout:
         runs = api("/repos/%s/actions/runs?per_page=10" % OWNER_REPO).get("workflow_runs", [])
         for r in runs:
-            if r["head_sha"] == sha and r["path"].endswith("test-build.yml"):
+            if r["head_sha"] == sha and r["path"].endswith("build.yml"):
                 run_id = r["id"]
                 if r["status"] == "completed":
                     print("run %s -> %s" % (run_id, r["conclusion"]))

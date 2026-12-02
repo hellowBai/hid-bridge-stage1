@@ -57,7 +57,7 @@ python3 测试/tools/serial_cmd.py t --read 5
 本机没有装 PlatformIO 工具链（`pio` 不可用），编译跑在 GitHub Actions 上：
 
 - 仓库：`hellowBai/hid-bridge-stage1`（私有）
-- 工作流：`.github/workflows/test-build.yml`
+- 工作流：`.github/workflows/build.yml`
 - 本地镜像：`中间产物/cloud-build-repo/`（脚本会自动 `rsync` + commit + push）
 
 `测试/tools/ci_build.py` 做的事：

@@ -1,12 +1,12 @@
-name: Build board test firmware
+name: Build HID bridge firmware
 
 on:
   push:
     paths:
-      - 'tests/firmware/**'
+      - 'src/**'
       - 'lib/**'
       - 'boards/**'
-      - '.github/workflows/test-build.yml'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
     # Values typed here are compiled into the firmware. Leave blank to fall
     # back to the repository Secrets (WIFI_SSID / WIFI_PWD).
@@ -33,16 +33,7 @@ jobs:
       - name: Install PlatformIO
         run: pip install platformio
 
-      # The test project lives in a subdirectory, so it needs its own copy of
-      # the shared libs + board definition (relative board_dir/lib_extra_dirs
-      # do not resolve reliably under `pio run -d`).
-      - name: Stage shared libs and board defs
-        run: |
-          cp -r lib tests/firmware/lib
-          mkdir -p tests/firmware/boards
-          cp boards/*.json tests/firmware/boards/
-
-      - name: Build board test firmware
+      - name: Build HID bridge firmware
         # WiFi credentials come from the manual Run-workflow inputs when given,
         # otherwise from repository Secrets. Either way they are compile-time
         # macros, never stored in the source tree or git history.
@@ -51,18 +42,18 @@ jobs:
             -DBOARD_WIFI_SSID=\"${{ inputs.wifi_ssid || secrets.WIFI_SSID }}\"
             -DBOARD_WIFI_PWD=\"${{ inputs.wifi_pwd || secrets.WIFI_PWD }}\"
         run: |
-          pio run -e boardtest -d tests/firmware
-          pio run -e minboot -d tests/firmware
-          pio run -e nopsram -d tests/firmware
-          pio run -e psramqspi -d tests/firmware
-          pio run -e probe -d tests/firmware
+          pio run -e boardtest
+          pio run -e minboot
+          pio run -e nopsram
+          pio run -e psramqspi
+          pio run -e probe
 
       - name: Merge binaries for web flasher
         run: |
           pip install esptool
           mkdir -p artifacts
           for E in boardtest minboot nopsram psramqspi probe; do
-            B=tests/firmware/.pio/build/$E
+            B=.pio/build/$E
             OUT="$E-merged.bin"
             [ "$E" = "boardtest" ] && OUT=merged.bin
             cp "$B/bootloader.bin" "artifacts/$E-bootloader.bin"

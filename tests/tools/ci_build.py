@@ -22,19 +22,19 @@ import zipfile
 
 ROOT = "/Users/allen/Documents/project/鼠标模拟"
 SRC_FW = os.path.join(ROOT, "测试", "firmware")
-SRC_WF = os.path.join(ROOT, "测试", "tools", "test-build.yml")
+SRC_WF = os.path.join(ROOT, "测试", "tools", "build.yml")
 SRC_TOOLS = os.path.join(ROOT, "测试", "tools")
 SRC_README = os.path.join(ROOT, "测试", "README.md")
 REPO = os.path.join(ROOT, "中间产物", "cloud-build-repo")
-REPO_FW = os.path.join(REPO, "tests", "firmware")
+REPO_FW = REPO  # project root: src/, lib/, boards/, platformio.ini
 REPO_TOOLS = os.path.join(REPO, "tests", "tools")
 REPO_README = os.path.join(REPO, "tests", "README.md")
-REPO_WF = os.path.join(REPO, ".github", "workflows", "test-build.yml")
+REPO_WF = os.path.join(REPO, ".github", "workflows", "build.yml")
 OUT = os.path.join(ROOT, "测试", "build")
 LOG_DIR = os.path.join(ROOT, "测试", "logs")
 TOKEN_FILE = os.path.expanduser("~/.workbuddy/secrets/github-token.json")
 OWNER_REPO = "hellowBai/hid-bridge-stage1"
-WORKFLOW = "test-build.yml"
+WORKFLOW = "build.yml"
 ARTIFACT = "boardtest-firmware"
 
 
@@ -66,10 +66,12 @@ def api(path):
 
 
 def sync():
-    if os.path.isdir(REPO_FW):
-        shutil.rmtree(REPO_FW)
-    shutil.copytree(SRC_FW, REPO_FW,
-                    ignore=shutil.ignore_patterns(".pio", "*.pyc", "__pycache__"))
+    # 把 测试/firmware 的内容铺到仓库根：src/*、platformio.ini、partitions_test.csv
+    os.makedirs(os.path.join(REPO, "src"), exist_ok=True)
+    for f in ("main.cpp", "console_html.h", "minboot.cpp", "probe.cpp"):
+        shutil.copy2(os.path.join(SRC_FW, "src", f), os.path.join(REPO, "src", f))
+    for f in ("platformio.ini", "partitions_test.csv"):
+        shutil.copy2(os.path.join(SRC_FW, f), os.path.join(REPO, f))
     # The manual and the host-side client belong in the repo as well: without
     # them a fresh clone can build the firmware but has no idea how to flash or
     # drive it. They were copied by hand once and immediately drifted, so they
@@ -88,7 +90,7 @@ def commit_push(msg):
     # lib/ and boards/ are shared with the Stage1 build and are edited in place
     # here; forgetting to stage them silently rebuilds the previous revision,
     # which is how a "fix" once came back with the same head_sha.
-    sh(["git", "add", "-A", "tests", ".github", "lib", "boards"], cwd=REPO)
+    sh(["git", "add", "-A", "src", "platformio.ini", "partitions_test.csv", "tests", ".github", "lib", "boards"], cwd=REPO)
     if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=REPO).returncode != 0:
         sh(["git", "-c", "user.name=allen",
             "-c", "user.email=hellowBai@users.noreply.github.com",

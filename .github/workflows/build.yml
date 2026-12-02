@@ -1,9 +1,24 @@
-name: Build Stage1 BLE HID firmware
+name: Build HID bridge firmware
 
 on:
   push:
-    branches: [main]
+    paths:
+      - 'src/**'
+      - 'lib/**'
+      - 'boards/**'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
+    # Values typed here are compiled into the firmware. Leave blank to fall
+    # back to the repository Secrets (WIFI_SSID / WIFI_PWD).
+    inputs:
+      wifi_ssid:
+        description: 'WiFi SSID to bake into firmware (blank = use Secret)'
+        required: false
+        type: string
+      wifi_pwd:
+        description: 'WiFi password to bake into firmware (blank = use Secret)'
+        required: false
+        type: string
 
 jobs:
   build:
@@ -18,26 +33,43 @@ jobs:
       - name: Install PlatformIO
         run: pip install platformio
 
-      - name: Build firmware
-        run: pio run -e esp32-s3-n16r8
+      - name: Build HID bridge firmware
+        # WiFi credentials come from the manual Run-workflow inputs when given,
+        # otherwise from repository Secrets. Either way they are compile-time
+        # macros, never stored in the source tree or git history.
+        env:
+          PLATFORMIO_BUILD_FLAGS: >-
+            -DBOARD_WIFI_SSID=\"${{ inputs.wifi_ssid || secrets.WIFI_SSID }}\"
+            -DBOARD_WIFI_PWD=\"${{ inputs.wifi_pwd || secrets.WIFI_PWD }}\"
+        run: |
+          pio run -e boardtest
+          pio run -e minboot
+          pio run -e nopsram
+          pio run -e psramqspi
+          pio run -e probe
 
-      - name: Merge binary for web flasher
+      - name: Merge binaries for web flasher
         run: |
           pip install esptool
           mkdir -p artifacts
-          cp .pio/build/esp32-s3-n16r8/bootloader.bin \
-             .pio/build/esp32-s3-n16r8/partitions.bin \
-             .pio/build/esp32-s3-n16r8/firmware.bin artifacts/
-          python -m esptool --chip esp32s3 merge_bin \
-            -o artifacts/merged.bin --flash_size 16MB \
-            0x0 .pio/build/esp32-s3-n16r8/bootloader.bin \
-            0x8000 .pio/build/esp32-s3-n16r8/partitions.bin \
-            0x10000 .pio/build/esp32-s3-n16r8/firmware.bin
+          for E in boardtest minboot nopsram psramqspi probe; do
+            B=.pio/build/$E
+            OUT="$E-merged.bin"
+            [ "$E" = "boardtest" ] && OUT=merged.bin
+            cp "$B/bootloader.bin" "artifacts/$E-bootloader.bin"
+            cp "$B/partitions.bin" "artifacts/$E-partitions.bin"
+            cp "$B/firmware.bin"   "artifacts/$E-firmware.bin"
+            python -m esptool --chip esp32s3 merge_bin \
+              -o "artifacts/$OUT" --flash_size 16MB \
+              0x0 "$B/bootloader.bin" \
+              0x8000 "$B/partitions.bin" \
+              0x10000 "$B/firmware.bin"
+          done
 
       - name: Show sizes
         run: ls -lh artifacts/ && sha256sum artifacts/*
 
       - uses: actions/upload-artifact@v4
         with:
-          name: stage1-firmware
+          name: boardtest-firmware
           path: artifacts/
