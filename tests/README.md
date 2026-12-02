@@ -176,21 +176,20 @@ python3 测试/tools/serial_cmd.py n --read 3    # 换身份
 
 ### 5.2 WiFi + HTTP RPC
 
-固件默认目标网络：SSID `Kaltsit`，密码 `arknights`（`WIFI_PWDS` 候选表里排第一，
-后面几个是历史猜测，只用于新板子在没人配置时碰运气）。
+WiFi 凭据**只在编译期注入**，固件里没有运行时改 SSID/密码的入口（没有串口 `p` 命令、没有 NVS 覆盖）。换网或改密码必须重新编译并烧录固件。
 
-换网或改密码不需要重新编译：
+云编译时由 GitHub Actions 从仓库 Secrets 读取并作为编译宏注入：
 
-```bash
-python3 测试/tools/serial_cmd.py "p Kaltsit arknights" --read 20
-# 凭据写进 NVS，掉电不丢，且不会出现在 git 里
-```
+- `WIFI_SSID` → 宏 `BOARD_WIFI_SSID`
+- `WIFI_PWD` → 宏 `BOARD_WIFI_PWD`
+
+源码里只有占位符 `YOUR_WIFI_SSID` / `YOUR_WIFI_PASSWORD`，真实口令不出现在源码或 git 历史中。本地直编未注入宏时会尝试连占位符网络，必然失败——正常用法是走云编译。
 
 **开机自动连**，不用再发 `w`（`w` 仍可强制重试，`W` 停止）。日志：
 
 ```
-[WIFI] auto-start on boot (NVS creds first, then built-in candidates)
-[WIFI] CONNECTED pw="arknights" ip=192.168.x.x rssi=-21 ch=1
+[WIFI] connecting ssid="<configured>" pw_len=<n> heap=<n>
+[WIFI] CONNECTED ip=192.168.x.x rssi=-21 ch=1
 ```
 
 接线/复位后约 40 秒才连上：固件先跑完 T1–T10 与上分区写测，WiFi 才开始抢射频。
@@ -206,7 +205,7 @@ python3 测试/tools/serial_cmd.py w --read 25
 ```bash
 python3 测试/tools/serial_cmd.py l --read 20
 # [WIFI] scan found=12
-#   [ 1] Kaltsit  rssi= -21 ch= 1 enc   <== target
+#   [ 1] <configured-ssid>  rssi= -21 ch= 1 enc   <== target
 ```
 
 拿到 IP 后（**先在电脑上连同一个 WiFi**）：
@@ -407,8 +406,8 @@ macOS 专用工具的两个硬约束（踩过）：
 
 | 项 | 结果 |
 |---|---|
-| WiFi 连接 | `[WIFI] CONNECTED pw="arknights" ip=192.168.10.106 rssi=-19 ch=1` |
-| 板子看到的 AP | `[WIFI] scan found=12`，`Kaltsit` rssi=-21 ch=1（就在旁边） |
+| WiFi 连接 | `[WIFI] CONNECTED ip=192.168.10.106 rssi=-19 ch=1` |
+| 板子看到的 AP | `[WIFI] scan found=12`，目标 SSID rssi=-21 ch=1（就在旁边） |
 | HTTP `/state` | `{"fw":"boardtest-v1","hid":"DONE","connected":true,"ble_addr":"ce:68:c7:83:9f:ed","salt":2,"ip":"192.168.10.106","rssi":-21,"ch":1}` |
 | HTTP `/type` | `typed aaaa\r`，设备侧 `enc=2 conn=1` |
 | HTTP `/autotype` | `autotype ON` → 再请求 `autotype OFF` |
