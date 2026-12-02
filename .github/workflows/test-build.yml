@@ -32,6 +32,12 @@ jobs:
           cp boards/*.json tests/firmware/boards/
 
       - name: Build board test firmware
+        # Real WiFi credentials come from repository Secrets, not from the
+        # source tree. The board firmware picks them up as compile-time macros.
+        env:
+          PLATFORMIO_BUILD_FLAGS: >-
+            -DBOARD_WIFI_SSID=\"${{ secrets.WIFI_SSID }}\"
+            -DBOARD_WIFI_PWD=\"${{ secrets.WIFI_PWD }}\"
         run: |
           pio run -e boardtest -d tests/firmware
           pio run -e minboot -d tests/firmware

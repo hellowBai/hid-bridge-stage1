@@ -43,6 +43,7 @@
 #include <NimBLEAdvertising.h>
 #include <WiFi.h>
 #include <WebServer.h>
+#include "console_html.h"   // full-control console, served same-origin at /
 
 // NimBLE's ATT-database dump lives in the C stack; declaring it here keeps the
 // test self-contained without pulling another NimBLE header into the sketch.
@@ -836,7 +837,7 @@ static uint8_t mouseButtonFrom(const String &name) {
 
 // ------------------------------------------------------------ WiFi + RPC ---
 //
-// The board is expected to live on the "Kaltsit" network so the host can drive
+// The board is expected to live on the configured WiFi network so the host can drive
 // it over HTTP instead of a serial cable. Serial stays the transport of record
 // (it works even when WiFi does not), but everything a test runner wants to
 // poke repeatedly — type a key, read the HID link state, force a report — is
@@ -846,11 +847,20 @@ static uint8_t mouseButtonFrom(const String &name) {
 // on DHCP, and four wrong passwords must not delay boot by 4 x 12 s: the state
 // machine below walks the candidate passwords from loop() instead.
 //
-// The password list exists because the AP's casing is unknown and WPA2
-// passphrases are case sensitive — "knights" and "Knights" are different keys.
-static const char    *WIFI_SSID   = "Kaltsit";
-static const char    *WIFI_PWDS[] = {"arknights", "knights", "knight", "Knights"};
-static const uint8_t  WIFI_NPWD   = 4;
+// No real credentials in source. Values are injected at compile time by
+// GitHub Actions from repository Secrets (BOARD_WIFI_SSID / BOARD_WIFI_PWD),
+// so neither the source nor git history carries the passphrase. Locally the
+// placeholders keep `pio run` working; the runtime `p <ssid> <password>`
+// command can still override these and store credentials in NVS.
+#ifndef BOARD_WIFI_SSID
+#define BOARD_WIFI_SSID "YOUR_WIFI_SSID"
+#endif
+#ifndef BOARD_WIFI_PWD
+#define BOARD_WIFI_PWD "YOUR_WIFI_PASSWORD"
+#endif
+static const char    *WIFI_SSID   = BOARD_WIFI_SSID;
+static const char    *WIFI_PWDS[] = {BOARD_WIFI_PWD};
+static const uint8_t  WIFI_NPWD   = 1;
 static const uint32_t WIFI_TRY_MS = 12000;
 
 static int           g_wifi_idx     = -1;    // -1 = never started
@@ -896,6 +906,13 @@ static void saveWifiCreds(const String &ssid, const String &pwd) {
 static void emitReport();
 
 static void httpRoutes() {
+  // The whole web UI lives in flash and is served from the board itself, so
+  // the browser talks to /state, /ble, /type ... on this very origin. No CORS,
+  // no Python proxy: anyone on the same network just opens http://<board-ip>/.
+  g_http.on("/", HTTP_GET, []() {
+    g_http.send_P(200, "text/html; charset=utf-8", CONSOLE_HTML);
+  });
+
   g_http.on("/state", HTTP_GET, []() {
     std::string addr = NimBLEDevice::getAddress().toString();
     char b[320];
@@ -1104,6 +1121,7 @@ static void httpRoutes() {
   g_http.begin();
   g_http_started = true;
   emit("[WIFI] http rpc listening on :80\r\n");
+  emit("       GET /               (web console)\r\n");
   emit("       GET /state\r\n");
   emit("       GET /type?t=<text>\r\n");
   emit("       GET /key?code=<usage>&mod=<bitmap>[&hold=1|0]\r\n");
